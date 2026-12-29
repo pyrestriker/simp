@@ -1,0 +1,21 @@
+[package]
+name = "bevy-impostor-check"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+# Keep this crate out of the root workspace: it builds and runs the exported
+# Bevy 0.20 example, which is a heavy dependency.
+[workspace]
+
+[dependencies]
+glam = "0.34"
+image = { version = "0.25", default-features = false, features = ["png"] }
+serde_json = "1"
+simp-core = { path = "../../crates/simp-core" }
+simp-render = { path = "../../crates/simp-render" }
+simp-tools = { path = "../../crates/simp-tools" }
+
+[profile.dev]
+opt-level = 1

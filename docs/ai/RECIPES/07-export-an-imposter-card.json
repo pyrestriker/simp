@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "commands": [
+    {
+      "id": "mesh.generate",
+      "kind": "mushroom",
+      "seed": 7,
+      "size": 1.0,
+      "poly": "low"
+    },
+    {
+      "id": "io.export_impostor",
+      "path": "/tmp/simp-recipe-07-card",
+      "views": "4x2",
+      "cell": 128,
+      "coverage": "hemi",
+      "shader": "bevy",
+      "confirm_loss": true
+    }
+  ]
+}

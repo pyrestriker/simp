@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "commands": [
+    {
+      "id": "mesh.add_primitive",
+      "primitive": "cube",
+      "size": 0.6,
+      "poly": "low"
+    },
+    {
+      "id": "select.all",
+      "mode": "edge"
+    },
+    {
+      "id": "mesh.bevel",
+      "width": 0.015,
+      "segments": 2,
+      "profile": 0.5
+    },
+    {
+      "id": "paint.unwrap",
+      "resolution": 256
+    },
+    {
+      "id": "paint.fill",
+      "channel": "base",
+      "layer": 0,
+      "color": "#9c6b3a"
+    },
+    {
+      "id": "paint.fill",
+      "channel": "roughness",
+      "layer": 0,
+      "value": 0.7
+    },
+    {
+      "id": "io.export",
+      "path": "/tmp/simp-recipe-04-bevy.glb",
+      "format": "glb"
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+[package]
+name = "simp-render"
+description = "SIMP wgpu renderer: viewport, grid and meshes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+simp-core = { path = "../simp-core" }
+glam.workspace = true
+wgpu.workspace = true
+bytemuck.workspace = true
+
+[dev-dependencies]
+naga = { version = "30.0.2", features = ["wgsl-in", "glsl-out"] }

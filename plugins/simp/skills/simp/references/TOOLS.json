@@ -1,0 +1,3235 @@
+{
+  "commands": [
+    {
+      "example": {
+        "id": "mesh.add_primitive",
+        "poly": "low",
+        "primitive": "cube",
+        "size": 1.0
+      },
+      "id": "mesh.add_primitive",
+      "params": {
+        "poly": {
+          "default": "low",
+          "description": "low is the default game-ready budget; high adds rim sides or grid segments where the shape has them",
+          "enum": [
+            "low",
+            "high"
+          ],
+          "type": "string"
+        },
+        "primitive": {
+          "description": "cube, icosphere and quadsphere are centred on the origin; the plane lies at y = 0 facing +Y; cylinder and cone stand on y = 0 around the Y axis",
+          "enum": [
+            "cube",
+            "plane",
+            "cylinder",
+            "cone",
+            "icosphere",
+            "quadsphere"
+          ],
+          "type": "string"
+        },
+        "size": {
+          "default": 1.0,
+          "description": "cube edge length, plane side length on X and Z, cylinder or cone height (base radius is half of size), or sphere diameter. Cube and spheres span -size/2..size/2 on Y; plane, cylinder and cone span 0..size on Y. All are centred on X and Z; must be greater than 0",
+          "type": "float",
+          "unit": "m"
+        }
+      },
+      "preconditions": [],
+      "title": "Replace the mesh and clear the selection with a low-poly or high-poly primitive: cube, plane, cylinder, cone, icosphere or quadsphere",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "id": "mesh.append_primitive",
+        "poly": "low",
+        "primitive": "cube",
+        "size": 0.5,
+        "translate": [
+          0.0,
+          0.25,
+          0.0
+        ]
+      },
+      "id": "mesh.append_primitive",
+      "params": {
+        "poly": {
+          "default": "low",
+          "description": "low is the default game-ready budget; high adds rim sides or grid segments where the shape has them",
+          "enum": [
+            "low",
+            "high"
+          ],
+          "type": "string"
+        },
+        "primitive": {
+          "description": "cube, icosphere and quadsphere are centred on the origin; the plane lies at y = 0 facing +Y; cylinder and cone stand on y = 0 around the Y axis",
+          "enum": [
+            "cube",
+            "plane",
+            "cylinder",
+            "cone",
+            "icosphere",
+            "quadsphere"
+          ],
+          "type": "string"
+        },
+        "size": {
+          "default": 1.0,
+          "description": "cube edge length, plane side length on X and Z, cylinder or cone height (base radius is half of size), or sphere diameter. Cube and spheres span -size/2..size/2 on Y; plane, cylinder and cone span 0..size on Y. All are centred on X and Z; must be greater than 0",
+          "type": "float",
+          "unit": "m"
+        },
+        "translate": {
+          "description": "Optional offset in metres from the primitive's normal origin placement. When omitted, a non-empty mesh places the new shape beside its +X bounds with a gap of 0.05 m (or 10% of size when larger) and its lowest point at y = 0; an empty mesh uses the normal origin placement. New faces become the selection",
+          "type": "vec3",
+          "unit": "m"
+        }
+      },
+      "preconditions": [],
+      "title": "Add a low-poly or high-poly primitive beside the current mesh (or at translate) and select its new faces",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "id": "mesh.generate",
+        "kind": "bushy_tree",
+        "poly": "low",
+        "seed": 7,
+        "size": 1.0
+      },
+      "id": "mesh.generate",
+      "params": {
+        "kind": {
+          "description": "bushy_tree is the former tree; leafy_tree builds a bare trunk and branches and grows Hair > Leaves foliage on the branch ends; furry creatures (quadruped, dog, cat, bear, fox, koala, capybara, biped, biped_sasquatch) and carpet grow Hair > Fur; branch count, shape, part counts and leaf settings follow the seed",
+          "enum": [
+            "plant",
+            "fern",
+            "bushy_tree",
+            "leafy_tree",
+            "pine",
+            "mushroom",
+            "coral",
+            "shell",
+            "spiral_shell",
+            "biped",
+            "biped_man",
+            "biped_woman",
+            "biped_sasquatch",
+            "biped_alien",
+            "quadruped",
+            "dog",
+            "cat",
+            "bear",
+            "fox",
+            "koala",
+            "capybara",
+            "fish",
+            "snake",
+            "octopus",
+            "squid",
+            "spider",
+            "insect",
+            "bird",
+            "platform",
+            "stepped_platform",
+            "ramp_platform",
+            "round_platform",
+            "floating_platform",
+            "bridge_platform",
+            "rock",
+            "boulder",
+            "crystal_cluster",
+            "gem",
+            "geode",
+            "ore_cluster",
+            "hammer",
+            "wrench",
+            "screwdriver",
+            "saw",
+            "axe",
+            "shovel",
+            "pickaxe",
+            "house",
+            "cabin",
+            "shed",
+            "tower",
+            "shop",
+            "barn",
+            "desk",
+            "office_chair",
+            "filing_cabinet",
+            "computer",
+            "printer",
+            "bookshelf",
+            "desk_lamp",
+            "door",
+            "window",
+            "stairs",
+            "fireplace",
+            "kitchen_counter",
+            "bed",
+            "sofa",
+            "carpet",
+            "wall_lamp",
+            "mug",
+            "plate",
+            "book",
+            "lamp",
+            "clock",
+            "bucket",
+            "backpack",
+            "umbrella"
+          ],
+          "type": "string"
+        },
+        "paint": {
+          "description": "Optional generated paint: true, false, or an object with mode (pixel or vector), colors (object mapping the generator colour keys such as leaves, trunk and fruit to #rrggbb), and pattern (solid, stripes or spots; only patterns the kind offers). Omitted or false adds no paint. When enabled, mode defaults to paint_mode or the current mode and fails if no mode is set. Omitted colors and pattern use the recommended defaults for the kind. Solid paints each face region flat; stripe and spot patterns paint smooth shapes that continue across faces (Pixel samples the 3D pattern per texel with antialiasing; Vector adds editable clipped stripe and round-spot polygons). Existing paint on earlier faces stays unchanged. When the mesh has no active paint, it is unwrapped at 1024 px and only the new faces are painted",
+          "type": "object"
+        },
+        "paint_mode": {
+          "description": "Optional paint mode for generated paint. Uses the current mode when omitted; when no mode is set, a generator that adds paint fails without it. A bad name or a mode change with paint content fails before generating. Without paint, the mode still changes only when paint is empty; use paint.mode or paint_mode with paint enabled",
+          "enum": [
+            "pixel",
+            "vector"
+          ],
+          "type": "string"
+        },
+        "poly": {
+          "default": "low",
+          "description": "low is the default game-ready budget; high doubles tube and cone sides, adds one ellipsoid subdivision and doubles shell ribs",
+          "enum": [
+            "low",
+            "high"
+          ],
+          "type": "string"
+        },
+        "seed": {
+          "default": 0,
+          "range": [
+            0,
+            4294967295
+          ],
+          "type": "int"
+        },
+        "size": {
+          "default": 1.0,
+          "range": [
+            0.05,
+            100.0
+          ],
+          "type": "float",
+          "unit": "m"
+        }
+      },
+      "preconditions": [],
+      "title": "Add a deterministic low-poly or high-poly procedural shape (plant, tree, creature, platform, rock, tool, building, office, interior or everyday item) beside the current model",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "distance": 0.1,
+        "id": "mesh.extrude"
+      },
+      "id": "mesh.extrude",
+      "params": {
+        "distance": {
+          "default": 0.1,
+          "description": "positive pulls the selected faces out along their area-weighted region normal; negative pushes them in; use a non-zero distance (zero leaves zero-area side faces and fails check). The moved top faces stay selected",
+          "type": "float",
+          "unit": "m"
+        }
+      },
+      "preconditions": [
+        "selection has faces"
+      ],
+      "title": "Pull the selected faces along their region normal by distance metres (negative pushes in); moved top faces stay selected",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "id": "mesh.inset",
+        "thickness": 0.1
+      },
+      "id": "mesh.inset",
+      "params": {
+        "thickness": {
+          "default": 0.1,
+          "type": "float",
+          "unit": "m"
+        }
+      },
+      "preconditions": [
+        "selection has faces"
+      ],
+      "title": "Inset the selected faces by thickness metres",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "id": "mesh.bevel",
+        "profile": 0.5,
+        "segments": 1,
+        "width": 0.02
+      },
+      "id": "mesh.bevel",
+      "params": {
+        "profile": {
+          "default": 0.5,
+          "description": "0.25 is a flat chamfer, 0.5 is a circular arc at right angles, lower is concave, higher is convex",
+          "range": [
+            0.0,
+            1.0
+          ],
+          "type": "float"
+        },
+        "segments": {
+          "default": 1,
+          "range": [
+            1,
+            4
+          ],
+          "type": "int"
+        },
+        "width": {
+          "default": 0.02,
+          "type": "float",
+          "unit": "m"
+        }
+      },
+      "preconditions": [
+        "selection has edges (bevel needs edges, not faces; after mesh.extrude run select.all mode edge)"
+      ],
+      "title": "Bevel the selected edges by width metres (needs edge selection), with 1-4 segments and a 0..1 profile",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "id": "mesh.loop_cut",
+        "position": 0.5
+      },
+      "id": "mesh.loop_cut",
+      "params": {
+        "position": {
+          "default": 0.5,
+          "range": [
+            0.0,
+            1.0
+          ],
+          "type": "float"
+        }
+      },
+      "preconditions": [
+        "selection has edges"
+      ],
+      "title": "Cut the quad ring through the first selected edge, at position 0..1",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "bake": true,
+        "id": "mesh.tessellate",
+        "levels": 1,
+        "target": "whole"
+      },
+      "id": "mesh.tessellate",
+      "params": {
+        "bake": {
+          "default": true,
+          "description": "false sets the live preview instead of baking into the cage; preview changes are not undo steps",
+          "type": "bool"
+        },
+        "levels": {
+          "default": 1,
+          "range": [
+            0,
+            3
+          ],
+          "type": "int"
+        },
+        "target": {
+          "default": "whole",
+          "enum": [
+            "whole",
+            "selection"
+          ],
+          "type": "string"
+        }
+      },
+      "preconditions": [
+        "mesh has geometry",
+        "selection has faces when target is selection"
+      ],
+      "title": "Catmull-Clark subdivide the mesh or selection at levels 0-3, as a preview or baked",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "id": "mesh.delete"
+      },
+      "id": "mesh.delete",
+      "params": {},
+      "preconditions": [
+        "selection is not empty"
+      ],
+      "title": "Delete the selected elements",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "distance": 0.001,
+        "id": "mesh.merge_by_distance"
+      },
+      "id": "mesh.merge_by_distance",
+      "params": {
+        "distance": {
+          "default": 0.001,
+          "type": "float",
+          "unit": "m"
+        }
+      },
+      "preconditions": [
+        "mesh has geometry"
+      ],
+      "title": "Weld vertices closer than distance metres",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "axis": "x",
+        "id": "mesh.mirror",
+        "weld": true
+      },
+      "id": "mesh.mirror",
+      "params": {
+        "axis": {
+          "default": "x",
+          "enum": [
+            "x",
+            "y",
+            "z"
+          ],
+          "type": "string"
+        },
+        "weld": {
+          "default": true,
+          "type": "bool"
+        }
+      },
+      "preconditions": [
+        "mesh has geometry"
+      ],
+      "title": "Mirror across the X, Y or Z plane, with or without weld",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "id": "mesh.transform",
+        "pivot": "selection",
+        "rotate": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": 1.0,
+        "translate": [
+          0.0,
+          0.5,
+          0.0
+        ]
+      },
+      "id": "mesh.transform",
+      "params": {
+        "pivot": {
+          "default": "selection",
+          "enum": [
+            "selection",
+            "origin"
+          ],
+          "type": "string"
+        },
+        "rotate": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "type": "vec3",
+          "unit": "deg"
+        },
+        "scale": {
+          "default": 1.0,
+          "description": "must be greater than 0",
+          "type": "float"
+        },
+        "translate": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "type": "vec3",
+          "unit": "m"
+        }
+      },
+      "preconditions": [
+        "selection is not empty"
+      ],
+      "title": "Move, rotate or scale the selection about its pivot; a whole-object edit also moves hair",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "close": true,
+        "id": "mesh.draw",
+        "plane_normal": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "plane_origin": [
+          0.0,
+          0.5,
+          0.0
+        ],
+        "points": [
+          [
+            -0.15,
+            0.5,
+            -0.15
+          ],
+          [
+            0.15,
+            0.5,
+            0.15
+          ]
+        ],
+        "segments": 8,
+        "separate": false,
+        "shape": "rect"
+      },
+      "id": "mesh.draw",
+      "params": {
+        "close": {
+          "default": true,
+          "description": "Join the last point to the first for line and polyline; ignored by rect, circle and arc. Default true: a two-point line needs close false, because a closed path needs at least three points",
+          "type": "bool"
+        },
+        "plane_normal": {
+          "default": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "description": "Plane normal; used by rect, circle and arc. Line and polyline do not check points against it, but it must be non-zero",
+          "type": "vec3"
+        },
+        "plane_origin": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "description": "A point on the drawing plane; used by rect, circle and arc (line and polyline do not check points against it)",
+          "type": "vec3",
+          "unit": "m"
+        },
+        "points": {
+          "description": "World points in metres. Rect, circle and arc points must lie on the plane; line and polyline can cross several faces. A closed shape (rect, circle, or line/polyline with close true) leaves the new faces inside it selected; an open line or arc leaves the new faces it cut selected",
+          "min_items": 2,
+          "type": "vec3[]",
+          "unit": "m"
+        },
+        "segments": {
+          "default": 8,
+          "description": "Circle sides or arc steps",
+          "range": [
+            3,
+            64
+          ],
+          "type": "int"
+        },
+        "separate": {
+          "default": false,
+          "description": "true gives each side of a seam that runs around the body its own copy, so the parts come apart; false only cuts the surface",
+          "type": "bool"
+        },
+        "shape": {
+          "default": "rect",
+          "description": "line: two points with close false (or three or more points with close true); rect: two opposite corners; circle: centre and one rim point; arc: centre, start point and end point; polyline: points in order",
+          "enum": [
+            "line",
+            "rect",
+            "circle",
+            "arc",
+            "polyline"
+          ],
+          "type": "string"
+        }
+      },
+      "preconditions": [
+        "mesh has faces"
+      ],
+      "title": "Draw a line, rectangle, circle, arc or polyline on a face and split it; closed shapes select the drawn region",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "id": "mesh.split_face",
+        "points": [
+          [
+            0.0,
+            1.0,
+            0.0
+          ],
+          [
+            0.3,
+            1.0,
+            0.0
+          ],
+          [
+            0.3,
+            1.0,
+            0.3
+          ],
+          [
+            0.0,
+            1.0,
+            0.3
+          ]
+        ],
+        "separate": false,
+        "weld": true
+      },
+      "id": "mesh.split_face",
+      "params": {
+        "points": {
+          "min_items": 3,
+          "type": "vec3[]",
+          "unit": "m"
+        },
+        "separate": {
+          "default": false,
+          "type": "bool"
+        },
+        "weld": {
+          "default": true,
+          "type": "bool"
+        }
+      },
+      "preconditions": [
+        "mesh has faces"
+      ],
+      "title": "Split every face a closed loop crosses",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "along_normals": true,
+        "distance": 0.1,
+        "id": "mesh.push_pull",
+        "miter": true
+      },
+      "id": "mesh.push_pull",
+      "params": {
+        "along_normals": {
+          "default": true,
+          "type": "bool"
+        },
+        "distance": {
+          "default": 0.1,
+          "type": "float",
+          "unit": "m"
+        },
+        "miter": {
+          "default": true,
+          "type": "bool"
+        }
+      },
+      "preconditions": [
+        "selection has faces"
+      ],
+      "title": "Push or pull the selected faces along their normals",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "id": "mesh.cut",
+        "keep": "both",
+        "plane_normal": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "points": [
+          [
+            0.0,
+            0.5,
+            0.0
+          ],
+          [
+            1.0,
+            0.5,
+            0.0
+          ]
+        ],
+        "separate": false
+      },
+      "id": "mesh.cut",
+      "params": {
+        "keep": {
+          "default": "both",
+          "enum": [
+            "both",
+            "left",
+            "right"
+          ],
+          "type": "string"
+        },
+        "plane_normal": {
+          "default": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "type": "vec3"
+        },
+        "points": {
+          "min_items": 2,
+          "type": "vec3[]",
+          "unit": "m"
+        },
+        "separate": {
+          "default": false,
+          "type": "bool"
+        }
+      },
+      "preconditions": [
+        "mesh has faces"
+      ],
+      "title": "Cut along a path, joined or apart, and keep both sides or one",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "id": "mesh.slice",
+        "plane_normal": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "point": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "id": "mesh.slice",
+      "params": {
+        "plane_normal": {
+          "default": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "type": "vec3"
+        },
+        "point": {
+          "type": "vec3",
+          "unit": "m"
+        }
+      },
+      "preconditions": [
+        "mesh has faces"
+      ],
+      "title": "Slice with a plane into two closed halves, like a knife",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "angle_deg": 30,
+        "id": "smooth.shade"
+      },
+      "id": "smooth.shade",
+      "params": {
+        "angle_deg": {
+          "default": 30.0,
+          "range": [
+            0.0,
+            180.0
+          ],
+          "type": "float",
+          "unit": "deg"
+        }
+      },
+      "preconditions": [
+        "mesh has geometry"
+      ],
+      "title": "Set the soft-normal angle threshold in degrees",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "id": "smooth.edge",
+        "state": "sharp"
+      },
+      "id": "smooth.edge",
+      "params": {
+        "state": {
+          "default": "sharp",
+          "enum": [
+            "auto",
+            "sharp",
+            "smooth"
+          ],
+          "type": "string"
+        }
+      },
+      "preconditions": [
+        "selection has edges"
+      ],
+      "title": "Force the selected edges hard or soft, or clear the override",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "id": "smooth.taubin",
+        "iterations": 1
+      },
+      "id": "smooth.taubin",
+      "params": {
+        "iterations": {
+          "default": 1,
+          "range": [
+            1,
+            20
+          ],
+          "type": "int"
+        }
+      },
+      "preconditions": [
+        "mesh has geometry"
+      ],
+      "title": "Taubin smooth the selection or the whole mesh without Laplacian shrink",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "id": "cloth.convert",
+        "resolution": 0.12
+      },
+      "id": "cloth.convert",
+      "params": {
+        "resolution": {
+          "default": 0.12,
+          "type": "float",
+          "unit": "m"
+        }
+      },
+      "preconditions": [
+        "open shell faces selected"
+      ],
+      "title": "Convert open shells into a finely divided cloth mesh",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "id": "cloth.drop"
+      },
+      "id": "cloth.drop",
+      "params": {},
+      "preconditions": [
+        "mesh has an open cloth shell"
+      ],
+      "title": "Let the open cloth shells fall and rest on closed objects",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "count": 256,
+        "id": "hair.grow"
+      },
+      "id": "hair.grow",
+      "params": {
+        "count": {
+          "default": 256,
+          "range": [
+            1,
+            1024
+          ],
+          "type": "int"
+        }
+      },
+      "preconditions": [
+        "mesh has faces with area",
+        "total guides after Grow <= 1024"
+      ],
+      "title": "Grow hair on the selected faces",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "dabs": [
+          {
+            "drag": [
+              0.1,
+              0.0,
+              0.0
+            ],
+            "guide": 0,
+            "point": [
+              0.0,
+              1.0,
+              0.0
+            ]
+          }
+        ],
+        "falloff": "smooth",
+        "id": "hair.stroke",
+        "radius": 0.2,
+        "smooth": false,
+        "strength": 0.8,
+        "symmetry": {
+          "x": false,
+          "y": false,
+          "z": false
+        },
+        "tool": "comb"
+      },
+      "id": "hair.stroke",
+      "params": {
+        "dabs": {
+          "items": {
+            "properties": {
+              "drag": {
+                "default": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "type": "vec3",
+                "unit": "m"
+              },
+              "guide": {
+                "range": [
+                  0,
+                  1023
+                ],
+                "type": "int"
+              },
+              "point": {
+                "type": "vec3",
+                "unit": "m"
+              }
+            },
+            "required": [
+              "point",
+              "guide"
+            ],
+            "type": "object"
+          },
+          "min_items": 1,
+          "type": "object[]"
+        },
+        "falloff": {
+          "default": "smooth",
+          "enum": [
+            "smooth",
+            "sphere",
+            "sharp",
+            "linear",
+            "constant"
+          ],
+          "type": "string"
+        },
+        "radius": {
+          "default": 0.08,
+          "range": [
+            0.005,
+            1.0
+          ],
+          "type": "float",
+          "unit": "m"
+        },
+        "smooth": {
+          "default": false,
+          "type": "bool"
+        },
+        "strength": {
+          "default": 0.5,
+          "range": [
+            0.0,
+            1.0
+          ],
+          "type": "float"
+        },
+        "symmetry": {
+          "default": {
+            "x": false,
+            "y": false,
+            "z": false
+          },
+          "properties": {
+            "x": {
+              "default": false,
+              "type": "bool"
+            },
+            "y": {
+              "default": false,
+              "type": "bool"
+            },
+            "z": {
+              "default": false,
+              "type": "bool"
+            }
+          },
+          "type": "object"
+        },
+        "tool": {
+          "enum": [
+            "comb",
+            "clump",
+            "trim"
+          ],
+          "type": "string"
+        }
+      },
+      "preconditions": [
+        "hair has guides"
+      ],
+      "title": "Groom hair with a comb, clump or trim brush stroke",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "color": "#3b2a1e",
+        "count": 256,
+        "curl": 0.0,
+        "id": "hair.set",
+        "length": 0.2,
+        "model": "strands",
+        "roughness": 0.6,
+        "seed": 0,
+        "segments": 5,
+        "stiffness": 1.0,
+        "width": 0.008
+      },
+      "id": "hair.set",
+      "params": {
+        "color": {
+          "default": "#3b2a1e",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "type": "string"
+        },
+        "count": {
+          "description": "Optional extension; keeps the saved count when omitted",
+          "range": [
+            1,
+            1024
+          ],
+          "type": "int"
+        },
+        "curl": {
+          "default": 0.0,
+          "range": [
+            0.0,
+            1.0
+          ],
+          "type": "float"
+        },
+        "length": {
+          "default": 0.2,
+          "range": [
+            0.01,
+            2.0
+          ],
+          "type": "float",
+          "unit": "m"
+        },
+        "model": {
+          "default": "strands",
+          "description": "Procedural geometry type for newly grown hair: strands, patches, fur, leaves or feathers",
+          "enum": [
+            "strands",
+            "patches",
+            "fur",
+            "leaves",
+            "feathers"
+          ],
+          "type": "string"
+        },
+        "roughness": {
+          "default": 0.6,
+          "range": [
+            0.0,
+            1.0
+          ],
+          "type": "float"
+        },
+        "seed": {
+          "default": 0,
+          "range": [
+            0,
+            4294967295
+          ],
+          "type": "int"
+        },
+        "segments": {
+          "default": 5,
+          "range": [
+            2,
+            8
+          ],
+          "type": "int"
+        },
+        "stiffness": {
+          "default": 1.0,
+          "description": "Bend resistance for newly grown hair; 0 droops, 1 stays straight",
+          "range": [
+            0.0,
+            1.0
+          ],
+          "type": "float"
+        },
+        "width": {
+          "default": 0.008,
+          "range": [
+            0.002,
+            0.05
+          ],
+          "type": "float",
+          "unit": "m"
+        }
+      },
+      "preconditions": [],
+      "title": "Set the hair settings without moving guide roots",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "id": "hair.clear"
+      },
+      "id": "hair.clear",
+      "params": {},
+      "preconditions": [
+        "hair has guides or transform keys"
+      ],
+      "title": "Clear the hair guides and hair transform keys, and keep the layer settings",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "id": "hair.set_key",
+        "rotate": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          0.001,
+          0.001,
+          0.001
+        ],
+        "time": 0.0,
+        "translate": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "id": "hair.set_key",
+      "params": {
+        "rotate": {
+          "description": "Optional Euler XYZ rotation in degrees around each guide root; omitted keeps the sampled rotation, or identity",
+          "type": "vec3",
+          "unit": "deg"
+        },
+        "scale": {
+          "description": "Optional [x, y, z] scale around each guide root, or one positive number for uniform scale; roots stay fixed and leaves or strands grow from them; omitted keeps the sampled scale, or one",
+          "type": "vec3"
+        },
+        "time": {
+          "range": [
+            0.0,
+            600.0
+          ],
+          "type": "float",
+          "unit": "s"
+        },
+        "translate": {
+          "description": "Optional object-space translation in metres, added after rotation and scale; omitted keeps the value sampled at time, or zero when there are no keys",
+          "type": "vec3",
+          "unit": "m"
+        }
+      },
+      "preconditions": [],
+      "title": "Set or replace a keyframe that translates, rotates or scales hair about each guide root",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "id": "hair.remove_key",
+        "time": 0.0
+      },
+      "id": "hair.remove_key",
+      "params": {
+        "time": {
+          "range": [
+            0.0,
+            600.0
+          ],
+          "type": "float",
+          "unit": "s"
+        }
+      },
+      "preconditions": [
+        "a hair key exists within 0.05 s of time"
+      ],
+      "title": "Remove the hair transform keyframe nearest a time in seconds",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "from": 0.0,
+        "id": "hair.move_key",
+        "to": 0.5
+      },
+      "id": "hair.move_key",
+      "params": {
+        "from": {
+          "description": "Current key time to find; the nearest key within 0.05 s moves",
+          "range": [
+            0.0,
+            600.0
+          ],
+          "type": "float",
+          "unit": "s"
+        },
+        "to": {
+          "description": "New key time; a key already within 0.0001 s at this time is replaced",
+          "range": [
+            0.0,
+            600.0
+          ],
+          "type": "float",
+          "unit": "s"
+        }
+      },
+      "preconditions": [
+        "a hair key exists within 0.05 s of from"
+      ],
+      "title": "Retime a hair transform keyframe near a time to a new time in seconds",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "id": "hair.clear_keys"
+      },
+      "id": "hair.clear_keys",
+      "params": {},
+      "preconditions": [
+        "hair has transform keys"
+      ],
+      "title": "Clear every keyed hair transform",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "id": "rig.auto_bone"
+      },
+      "id": "rig.auto_bone",
+      "params": {},
+      "preconditions": [
+        "mesh has vertices and measurable size"
+      ],
+      "title": "Build a skeleton from the mesh: find the body, place core bones and extend to extremities, with distance weights",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "head": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "id": "rig.add_bone",
+        "name": "root",
+        "tail": [
+          0.0,
+          1.0,
+          0.0
+        ]
+      },
+      "id": "rig.add_bone",
+      "params": {
+        "head": {
+          "type": "vec3",
+          "unit": "m"
+        },
+        "name": {
+          "description": "Optional bone name; generated when omitted",
+          "type": "string"
+        },
+        "parent": {
+          "description": "Optional parent bone index; needed after the root",
+          "range": [
+            0,
+            255
+          ],
+          "type": "int"
+        },
+        "tail": {
+          "type": "vec3",
+          "unit": "m"
+        }
+      },
+      "preconditions": [
+        "mesh has vertices",
+        "a non-empty skeleton needs a parent bone"
+      ],
+      "title": "Add one bone to the skeleton at rest head and tail positions",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "bone": 0,
+        "id": "rig.edit_bone",
+        "tail": [
+          0.0,
+          1.5,
+          0.0
+        ]
+      },
+      "id": "rig.edit_bone",
+      "params": {
+        "bone": {
+          "range": [
+            0,
+            255
+          ],
+          "type": "int"
+        },
+        "connected": {
+          "default": false,
+          "description": "Keep joined bone heads and tails attached while editing",
+          "type": "bool"
+        },
+        "head": {
+          "description": "Optional new rest head",
+          "type": "vec3",
+          "unit": "m"
+        },
+        "name": {
+          "description": "Optional new unique bone name",
+          "type": "string"
+        },
+        "parent": {
+          "description": "Optional new parent bone index",
+          "range": [
+            0,
+            255
+          ],
+          "type": "int"
+        },
+        "part": {
+          "description": "Optional part moved by a connected edit; inferred when omitted",
+          "enum": [
+            "head",
+            "tail",
+            "whole"
+          ],
+          "type": "string"
+        },
+        "tail": {
+          "description": "Optional new rest tail",
+          "type": "vec3",
+          "unit": "m"
+        }
+      },
+      "preconditions": [
+        "rig has a bone at the given index"
+      ],
+      "title": "Edit a bone's name, rest head, rest tail or parent",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "bone": 1,
+        "id": "rig.remove_bone"
+      },
+      "id": "rig.remove_bone",
+      "params": {
+        "bone": {
+          "range": [
+            0,
+            255
+          ],
+          "type": "int"
+        }
+      },
+      "preconditions": [
+        "rig has a bone at the given index"
+      ],
+      "title": "Remove one bone, lift its children and remap weights and paths",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "bone": 0,
+        "id": "rig.set_key",
+        "position": [
+          0.0,
+          0.5,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "time": 0.0
+      },
+      "id": "rig.set_key",
+      "params": {
+        "bone": {
+          "range": [
+            0,
+            255
+          ],
+          "type": "int"
+        },
+        "position": {
+          "description": "Model-space head position; defaults to the current posed head",
+          "type": "vec3",
+          "unit": "m"
+        },
+        "rotation": {
+          "description": "Optional local Euler XYZ rotation in degrees; defaults to the current bone pose",
+          "type": "vec3",
+          "unit": "deg"
+        },
+        "scale": {
+          "description": "Optional local scale as [x, y, z] or one number for uniform scale; components must be positive; defaults to the current bone pose scale",
+          "type": "vec3"
+        },
+        "time": {
+          "range": [
+            0.0,
+            600.0
+          ],
+          "type": "float",
+          "unit": "s"
+        }
+      },
+      "preconditions": [
+        "rig has a bone at the given index"
+      ],
+      "title": "Set or replace a keyframe on a bone's path at a time in seconds",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "bone": 0,
+        "id": "rig.remove_key",
+        "time": 0.0
+      },
+      "id": "rig.remove_key",
+      "params": {
+        "bone": {
+          "range": [
+            0,
+            255
+          ],
+          "type": "int"
+        },
+        "time": {
+          "range": [
+            0.0,
+            600.0
+          ],
+          "type": "float",
+          "unit": "s"
+        }
+      },
+      "preconditions": [
+        "rig has a bone at the given index",
+        "a key exists near the time"
+      ],
+      "title": "Remove a keyframe from a bone's path near a time in seconds",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "bone": 0,
+        "from": 0.0,
+        "id": "rig.move_key",
+        "time": 1.0,
+        "to": 0.5
+      },
+      "id": "rig.move_key",
+      "params": {
+        "bone": {
+          "range": [
+            0,
+            255
+          ],
+          "type": "int"
+        },
+        "from": {
+          "description": "Current key time to find; the nearest key within 0.05 s moves",
+          "range": [
+            0.0,
+            600.0
+          ],
+          "type": "float",
+          "unit": "s"
+        },
+        "time": {
+          "description": "Optional time to evaluate the pose after retiming; defaults to `to`",
+          "range": [
+            0.0,
+            600.0
+          ],
+          "type": "float",
+          "unit": "s"
+        },
+        "to": {
+          "description": "New key time; a key already within 0.0001 s at this time is replaced",
+          "range": [
+            0.0,
+            600.0
+          ],
+          "type": "float",
+          "unit": "s"
+        }
+      },
+      "preconditions": [
+        "rig has a bone at the given index",
+        "a key exists within 0.05 s of `from`"
+      ],
+      "title": "Retime a keyframe on a bone's path near a time to a new time in seconds",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "bone": 0,
+        "id": "rig.clear_path",
+        "time": 1.0
+      },
+      "id": "rig.clear_path",
+      "params": {
+        "bone": {
+          "description": "Optional bone; omit to clear all paths",
+          "range": [
+            0,
+            255
+          ],
+          "type": "int"
+        },
+        "time": {
+          "default": 0.0,
+          "description": "Optional time for re-evaluating remaining paths after a bone is cleared",
+          "range": [
+            0.0,
+            600.0
+          ],
+          "type": "float",
+          "unit": "s"
+        }
+      },
+      "preconditions": [
+        "the bone, or any bone, has a keyed path"
+      ],
+      "title": "Clear one bone's keyed path, or all paths when no bone is given",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "id": "anim.add_preset",
+        "preset": "walk",
+        "time": 0.0
+      },
+      "id": "anim.add_preset",
+      "params": {
+        "preset": {
+          "enum": [
+            "idle",
+            "walk",
+            "run",
+            "talk",
+            "wave"
+          ],
+          "type": "string"
+        },
+        "time": {
+          "default": 0.0,
+          "description": "Optional time for posing the new paths after replacing the old ones",
+          "range": [
+            0.0,
+            600.0
+          ],
+          "type": "float",
+          "unit": "s"
+        }
+      },
+      "preconditions": [
+        "rig has at least one bone"
+      ],
+      "title": "Replace the keyed paths with a looping idle, walk, run, talk or wave preset",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "id": "rig.evaluate",
+        "time": 0.5
+      },
+      "id": "rig.evaluate",
+      "params": {
+        "time": {
+          "range": [
+            0.0,
+            600.0
+          ],
+          "type": "float",
+          "unit": "s"
+        }
+      },
+      "preconditions": [
+        "animation has keyed paths"
+      ],
+      "title": "Apply keyframed bone paths at a time in seconds to the current pose",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "id": "rig.distance_weights",
+        "power": 4.0
+      },
+      "id": "rig.distance_weights",
+      "params": {
+        "power": {
+          "default": 4.0,
+          "range": [
+            1.0,
+            8.0
+          ],
+          "type": "float"
+        }
+      },
+      "preconditions": [
+        "rig has bones",
+        "mesh vertex count matches the rig"
+      ],
+      "title": "Bind every vertex to its nearest bones by inverse-distance falloff",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "bone": 0,
+        "dabs": [
+          {
+            "center": [
+              0.0,
+              1.0,
+              0.0
+            ],
+            "mode": "paint",
+            "radius": 0.15,
+            "strength": 0.5,
+            "weight": 1.0
+          }
+        ],
+        "id": "rig.weight_paint",
+        "mode": "paint",
+        "radius": 0.15,
+        "strength": 0.5,
+        "weight": 1.0
+      },
+      "id": "rig.weight_paint",
+      "params": {
+        "bone": {
+          "range": [
+            0,
+            255
+          ],
+          "type": "int"
+        },
+        "center": {
+          "description": "Optional dab centre when no dabs list is given",
+          "type": "vec3",
+          "unit": "m"
+        },
+        "dabs": {
+          "items": {
+            "properties": {
+              "center": {
+                "type": "vec3",
+                "unit": "m"
+              },
+              "mode": {
+                "default": "paint",
+                "enum": [
+                  "paint",
+                  "erase"
+                ],
+                "type": "string"
+              },
+              "radius": {
+                "default": 0.15,
+                "range": [
+                  0.001,
+                  100.0
+                ],
+                "type": "float",
+                "unit": "m"
+              },
+              "strength": {
+                "default": 0.5,
+                "range": [
+                  0.0,
+                  1.0
+                ],
+                "type": "float"
+              },
+              "weight": {
+                "default": 1.0,
+                "range": [
+                  0.0,
+                  1.0
+                ],
+                "type": "float"
+              }
+            },
+            "required": [
+              "center"
+            ],
+            "type": "object"
+          },
+          "min_items": 1,
+          "type": "object[]"
+        },
+        "mode": {
+          "default": "paint",
+          "enum": [
+            "paint",
+            "erase"
+          ],
+          "type": "string"
+        },
+        "radius": {
+          "default": 0.15,
+          "range": [
+            0.001,
+            100.0
+          ],
+          "type": "float",
+          "unit": "m"
+        },
+        "strength": {
+          "default": 0.5,
+          "range": [
+            0.0,
+            1.0
+          ],
+          "type": "float"
+        },
+        "weight": {
+          "default": 1.0,
+          "range": [
+            0.0,
+            1.0
+          ],
+          "type": "float"
+        }
+      },
+      "preconditions": [
+        "rig has valid weights",
+        "dabs is non-empty"
+      ],
+      "title": "Paint or erase one bone's skin weights with brush dabs",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "bone": 0,
+        "id": "rig.pose",
+        "rotation": [
+          0.0,
+          45.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "id": "rig.pose",
+      "params": {
+        "bone": {
+          "range": [
+            0,
+            255
+          ],
+          "type": "int"
+        },
+        "rotation": {
+          "description": "Optional local Euler XYZ rotation in degrees",
+          "type": "vec3",
+          "unit": "deg"
+        },
+        "scale": {
+          "description": "Optional local scale as [x, y, z] or one number for uniform scale; components must be positive",
+          "type": "vec3"
+        },
+        "translation": {
+          "description": "Optional local translation in metres",
+          "type": "vec3",
+          "unit": "m"
+        }
+      },
+      "preconditions": [
+        "rig has a bone at the given index"
+      ],
+      "title": "Set one bone's local pose rotation in degrees and/or translation in metres",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "id": "rig.reset_pose"
+      },
+      "id": "rig.reset_pose",
+      "params": {},
+      "preconditions": [],
+      "title": "Return every bone to its rest pose",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "distance": 3.0,
+        "id": "camera.set_key",
+        "pitch": 0.5,
+        "target": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "time": 0.0,
+        "yaw": 0.7
+      },
+      "id": "camera.set_key",
+      "params": {
+        "distance": {
+          "description": "Optional orbit distance from target in metres (the zoom); omitted keeps the sampled value",
+          "range": [
+            0.2,
+            200.0
+          ],
+          "type": "float",
+          "unit": "m"
+        },
+        "pitch": {
+          "description": "Optional orbit pitch above the horizon in radians; omitted keeps the sampled value",
+          "range": [
+            -1.55,
+            1.55
+          ],
+          "type": "float",
+          "unit": "rad"
+        },
+        "target": {
+          "description": "Optional orbit target point; omitted keeps the camera value sampled at time, or the default camera when the track is empty",
+          "type": "vec3",
+          "unit": "m"
+        },
+        "time": {
+          "range": [
+            0.0,
+            600.0
+          ],
+          "type": "float",
+          "unit": "s"
+        },
+        "yaw": {
+          "description": "Optional orbit yaw around +Y in radians; omitted keeps the sampled value",
+          "type": "float",
+          "unit": "rad"
+        }
+      },
+      "preconditions": [],
+      "title": "Set or replace an orbit camera key with target, distance, yaw and pitch at a time in seconds",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "id": "camera.remove_key",
+        "time": 0.0
+      },
+      "id": "camera.remove_key",
+      "params": {
+        "time": {
+          "range": [
+            0.0,
+            600.0
+          ],
+          "type": "float",
+          "unit": "s"
+        }
+      },
+      "preconditions": [
+        "camera has a key within 0.05 s of time"
+      ],
+      "title": "Remove the orbit camera key nearest a time in seconds",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "id": "camera.clear"
+      },
+      "id": "camera.clear",
+      "params": {},
+      "preconditions": [
+        "camera has keys"
+      ],
+      "title": "Clear every keyed orbit camera position and zoom",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "id": "part.set_key",
+        "part": 1,
+        "time": 0.0,
+        "visible": false
+      },
+      "id": "part.set_key",
+      "params": {
+        "part": {
+          "description": "Optional connected mesh part index; when omitted, every part touched by the selection gets the key. Parts are numbered from 0 by lowest face index in each edge-connected island",
+          "range": [
+            0,
+            65535
+          ],
+          "type": "int"
+        },
+        "time": {
+          "range": [
+            0.0,
+            600.0
+          ],
+          "type": "float",
+          "unit": "s"
+        },
+        "visible": {
+          "description": "True shows the part from this key onward; false hides it",
+          "type": "bool"
+        }
+      },
+      "preconditions": [
+        "part index is in range, or the selection touches at least one mesh part"
+      ],
+      "title": "Key a connected mesh part visible or hidden at a time in seconds",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "id": "part.remove_key",
+        "part": 1,
+        "time": 0.0
+      },
+      "id": "part.remove_key",
+      "params": {
+        "part": {
+          "description": "Optional connected mesh part index; when omitted, every part touched by the selection is used",
+          "range": [
+            0,
+            65535
+          ],
+          "type": "int"
+        },
+        "time": {
+          "range": [
+            0.0,
+            600.0
+          ],
+          "type": "float",
+          "unit": "s"
+        }
+      },
+      "preconditions": [
+        "a visibility key exists within 0.05 s of time for each target part"
+      ],
+      "title": "Remove a part visibility key near a time in seconds",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "id": "part.clear",
+        "part": 1
+      },
+      "id": "part.clear",
+      "params": {
+        "part": {
+          "description": "Optional connected mesh part index; omit to clear all part visibility keys",
+          "range": [
+            0,
+            65535
+          ],
+          "type": "int"
+        }
+      },
+      "preconditions": [
+        "at least one part visibility key exists"
+      ],
+      "title": "Clear visibility keys for one mesh part, or all parts when none is given",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "id": "marker.set",
+        "name": "Start",
+        "time": 0.0
+      },
+      "id": "marker.set",
+      "params": {
+        "name": {
+          "description": "Marker name after trimming surrounding spaces; 1..=64 characters. Setting an existing name moves that marker",
+          "type": "string"
+        },
+        "time": {
+          "range": [
+            0.0,
+            600.0
+          ],
+          "type": "float",
+          "unit": "s"
+        }
+      },
+      "preconditions": [],
+      "title": "Set or move a named timeline marker at a time in seconds, for animation Start/Stop sections",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "id": "marker.remove",
+        "name": "Start"
+      },
+      "id": "marker.remove",
+      "params": {
+        "name": {
+          "description": "Optional marker name to remove",
+          "type": "string"
+        },
+        "time": {
+          "description": "Optional time in seconds; with name the marker must be within 0.05 s of it, and without name the nearest marker within 0.05 s is removed",
+          "range": [
+            0.0,
+            600.0
+          ],
+          "type": "float",
+          "unit": "s"
+        }
+      },
+      "preconditions": [
+        "a marker exists by name, or within 0.05 s of time when name is omitted"
+      ],
+      "title": "Remove a timeline marker by name, or the nearest marker to a time in seconds",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "id": "marker.clear"
+      },
+      "id": "marker.clear",
+      "params": {},
+      "preconditions": [
+        "at least one timeline marker exists"
+      ],
+      "title": "Clear every timeline marker",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "brush": "draw",
+        "dabs": [
+          {
+            "drag": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "point": [
+              0.5,
+              0.5,
+              0.5
+            ],
+            "pressure": 1.0
+          }
+        ],
+        "falloff": "smooth",
+        "id": "sculpt.stroke",
+        "invert": false,
+        "radius": 0.25,
+        "strength": 0.5,
+        "symmetry": {
+          "x": false,
+          "y": false,
+          "z": false
+        }
+      },
+      "id": "sculpt.stroke",
+      "params": {
+        "brush": {
+          "enum": [
+            "draw",
+            "grab",
+            "smooth",
+            "flatten",
+            "pinch",
+            "crease"
+          ],
+          "type": "string"
+        },
+        "dabs": {
+          "items": {
+            "properties": {
+              "drag": {
+                "default": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "type": "vec3",
+                "unit": "m"
+              },
+              "point": {
+                "type": "vec3",
+                "unit": "m"
+              },
+              "pressure": {
+                "default": 1.0,
+                "range": [
+                  0.0,
+                  1.0
+                ],
+                "type": "float"
+              }
+            },
+            "required": [
+              "point"
+            ],
+            "type": "object"
+          },
+          "min_items": 1,
+          "type": "object[]"
+        },
+        "falloff": {
+          "default": "smooth",
+          "enum": [
+            "smooth",
+            "sphere",
+            "sharp",
+            "linear",
+            "constant"
+          ],
+          "type": "string"
+        },
+        "invert": {
+          "default": false,
+          "type": "bool"
+        },
+        "radius": {
+          "default": 0.25,
+          "range": [
+            0.02,
+            2.0
+          ],
+          "type": "float",
+          "unit": "m"
+        },
+        "strength": {
+          "default": 0.5,
+          "range": [
+            0.0,
+            1.0
+          ],
+          "type": "float"
+        },
+        "symmetry": {
+          "default": {
+            "x": false,
+            "y": false,
+            "z": false
+          },
+          "properties": {
+            "x": {
+              "default": false,
+              "type": "bool"
+            },
+            "y": {
+              "default": false,
+              "type": "bool"
+            },
+            "z": {
+              "default": false,
+              "type": "bool"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "preconditions": [
+        "mesh has geometry",
+        "dabs is non-empty"
+      ],
+      "title": "Sculpt a fixed-topology brush stroke with dabs and falloff",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "clear": false,
+        "dabs": [
+          {
+            "drag": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "point": [
+              0.5,
+              0.5,
+              0.5
+            ],
+            "pressure": 1.0
+          }
+        ],
+        "falloff": "smooth",
+        "id": "sculpt.mask",
+        "mode": "paint",
+        "radius": 0.25,
+        "strength": 0.5,
+        "symmetry": {
+          "x": false,
+          "y": false,
+          "z": false
+        }
+      },
+      "id": "sculpt.mask",
+      "params": {
+        "clear": {
+          "default": false,
+          "type": "bool"
+        },
+        "dabs": {
+          "items": {
+            "properties": {
+              "drag": {
+                "default": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "type": "vec3",
+                "unit": "m"
+              },
+              "point": {
+                "type": "vec3",
+                "unit": "m"
+              },
+              "pressure": {
+                "default": 1.0,
+                "range": [
+                  0.0,
+                  1.0
+                ],
+                "type": "float"
+              }
+            },
+            "required": [
+              "point"
+            ],
+            "type": "object"
+          },
+          "min_items": 0,
+          "type": "object[]"
+        },
+        "falloff": {
+          "default": "smooth",
+          "enum": [
+            "smooth",
+            "sphere",
+            "sharp",
+            "linear",
+            "constant"
+          ],
+          "type": "string"
+        },
+        "mode": {
+          "default": "paint",
+          "enum": [
+            "paint",
+            "erase"
+          ],
+          "type": "string"
+        },
+        "radius": {
+          "default": 0.25,
+          "range": [
+            0.02,
+            2.0
+          ],
+          "type": "float",
+          "unit": "m"
+        },
+        "strength": {
+          "default": 0.5,
+          "range": [
+            0.0,
+            1.0
+          ],
+          "type": "float"
+        },
+        "symmetry": {
+          "default": {
+            "x": false,
+            "y": false,
+            "z": false
+          },
+          "properties": {
+            "x": {
+              "default": false,
+              "type": "bool"
+            },
+            "y": {
+              "default": false,
+              "type": "bool"
+            },
+            "z": {
+              "default": false,
+              "type": "bool"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "preconditions": [
+        "mesh has geometry",
+        "dabs is non-empty unless clear is true"
+      ],
+      "title": "Paint, erase or clear the per-vertex sculpt mask",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "id": "paint.mode",
+        "mode": "vector"
+      },
+      "id": "paint.mode",
+      "params": {
+        "mode": {
+          "description": "Paint mode; cannot change while any pixel texel or vector shape exists",
+          "enum": [
+            "pixel",
+            "vector"
+          ],
+          "type": "string"
+        }
+      },
+      "preconditions": [],
+      "title": "Choose Pixel or Vector paint mode when the document has no paint content",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "id": "paint.unwrap",
+        "resolution": 1024
+      },
+      "id": "paint.unwrap",
+      "params": {
+        "mode": {
+          "description": "Optional paint mode; defaults to the saved mode, or pixel when unset",
+          "enum": [
+            "pixel",
+            "vector"
+          ],
+          "type": "string"
+        },
+        "resolution": {
+          "default": 1024,
+          "description": "preview texture side in pixels; 1024 default, 2048 maximum",
+          "range": [
+            64,
+            2048
+          ],
+          "type": "int"
+        }
+      },
+      "preconditions": [
+        "mesh has faces"
+      ],
+      "title": "Auto unwrap the mesh with xatlas and create paint layers in the current or chosen mode",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "blend": "normal",
+        "channel": "base",
+        "id": "paint.set",
+        "layer": 0,
+        "name": "Base",
+        "opacity": 1.0
+      },
+      "id": "paint.set",
+      "params": {
+        "blend": {
+          "description": "Optional blend mode",
+          "enum": [
+            "normal",
+            "multiply",
+            "add",
+            "overlay",
+            "erase"
+          ],
+          "type": "string"
+        },
+        "channel": {
+          "default": "base",
+          "enum": [
+            "base",
+            "roughness",
+            "metalness",
+            "height",
+            "occlusion",
+            "emissive"
+          ],
+          "type": "string"
+        },
+        "layer": {
+          "default": 0,
+          "range": [
+            0,
+            2
+          ],
+          "type": "int"
+        },
+        "name": {
+          "description": "Optional layer name, 1 to 64 characters",
+          "type": "string"
+        },
+        "opacity": {
+          "description": "Optional layer opacity",
+          "range": [
+            0.0,
+            1.0
+          ],
+          "type": "float"
+        }
+      },
+      "preconditions": [
+        "paint is unwrapped"
+      ],
+      "title": "Set a paint layer name, blend mode or opacity",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "channel": "base",
+        "color": "#ced7e5",
+        "dabs": [
+          {
+            "pressure": 1.0,
+            "uv": [
+              0.5,
+              0.5
+            ]
+          }
+        ],
+        "erase": false,
+        "flow": 1.0,
+        "hardness": 0.5,
+        "id": "paint.stroke",
+        "invert": false,
+        "layer": 0,
+        "opacity": 1.0,
+        "radius": 0.05,
+        "value": 1.0
+      },
+      "id": "paint.stroke",
+      "params": {
+        "channel": {
+          "default": "base",
+          "enum": [
+            "base",
+            "roughness",
+            "metalness",
+            "height",
+            "occlusion",
+            "emissive"
+          ],
+          "type": "string"
+        },
+        "color": {
+          "default": "#ced7e5",
+          "description": "sRGB colour for the base and emissive channels; scalar channels ignore it",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "type": "string"
+        },
+        "dabs": {
+          "items": {
+            "properties": {
+              "pressure": {
+                "default": 1.0,
+                "range": [
+                  0.0,
+                  1.0
+                ],
+                "type": "float"
+              },
+              "uv": {
+                "description": "UV point in 0..=1",
+                "type": "vec2"
+              }
+            },
+            "required": [
+              "uv"
+            ],
+            "type": "object"
+          },
+          "min_items": 1,
+          "type": "object[]"
+        },
+        "erase": {
+          "default": false,
+          "type": "bool"
+        },
+        "flow": {
+          "default": 1.0,
+          "range": [
+            0.0,
+            1.0
+          ],
+          "type": "float"
+        },
+        "hardness": {
+          "default": 0.5,
+          "range": [
+            0.0,
+            1.0
+          ],
+          "type": "float"
+        },
+        "invert": {
+          "default": false,
+          "type": "bool"
+        },
+        "layer": {
+          "default": 0,
+          "range": [
+            0,
+            2
+          ],
+          "type": "int"
+        },
+        "opacity": {
+          "default": 1.0,
+          "range": [
+            0.0,
+            1.0
+          ],
+          "type": "float"
+        },
+        "radius": {
+          "default": 0.05,
+          "range": [
+            0.001,
+            0.5
+          ],
+          "type": "float"
+        },
+        "value": {
+          "default": 1.0,
+          "description": "Scalar value for roughness, metalness, height and occlusion; colour channels ignore it",
+          "range": [
+            0.0,
+            1.0
+          ],
+          "type": "float"
+        }
+      },
+      "preconditions": [
+        "paint is unwrapped",
+        "dabs is non-empty"
+      ],
+      "title": "Paint UV-space brush dabs into a layer",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "channel": "base",
+        "color": "#ced7e5",
+        "erase": false,
+        "id": "paint.fill",
+        "invert": false,
+        "layer": 0,
+        "uv": [
+          0.5,
+          0.5
+        ],
+        "value": 1.0
+      },
+      "id": "paint.fill",
+      "params": {
+        "channel": {
+          "default": "base",
+          "enum": [
+            "base",
+            "roughness",
+            "metalness",
+            "height",
+            "occlusion",
+            "emissive"
+          ],
+          "type": "string"
+        },
+        "color": {
+          "default": "#ced7e5",
+          "description": "sRGB colour for the base and emissive channels; scalar channels ignore it",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "type": "string"
+        },
+        "erase": {
+          "default": false,
+          "type": "bool"
+        },
+        "invert": {
+          "default": false,
+          "type": "bool"
+        },
+        "layer": {
+          "default": 0,
+          "range": [
+            0,
+            2
+          ],
+          "type": "int"
+        },
+        "uv": {
+          "description": "Optional UV point; omit to fill every UV island",
+          "type": "vec2"
+        },
+        "value": {
+          "default": 1.0,
+          "description": "Scalar value for roughness, metalness, height and occlusion; colour channels ignore it",
+          "range": [
+            0.0,
+            1.0
+          ],
+          "type": "float"
+        }
+      },
+      "preconditions": [
+        "paint is unwrapped"
+      ],
+      "title": "Fill a layer, or one UV island, with a flat colour or value",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "channel": "base",
+        "id": "paint.shape.add",
+        "layer": 0,
+        "shapes": [
+          {
+            "center": [
+              0.5,
+              0.5
+            ],
+            "fill": {
+              "color": "#e8c547",
+              "type": "solid"
+            },
+            "kind": "circle",
+            "opacity": 1.0,
+            "radius": 0.2
+          }
+        ]
+      },
+      "id": "paint.shape.add",
+      "params": {
+        "channel": {
+          "default": "base",
+          "enum": [
+            "base",
+            "roughness",
+            "metalness",
+            "height",
+            "occlusion",
+            "emissive"
+          ],
+          "type": "string"
+        },
+        "layer": {
+          "default": 0,
+          "range": [
+            0,
+            2
+          ],
+          "type": "int"
+        },
+        "shapes": {
+          "items": {
+            "description": "Shape input without id: kind, geometry, fill and optional opacity (default 1.0)",
+            "type": "object"
+          },
+          "min_items": 1,
+          "type": "object[]"
+        }
+      },
+      "preconditions": [
+        "Vector paint is unwrapped",
+        "shapes is non-empty"
+      ],
+      "title": "Add filled Vector shapes to one layer as a batch",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "id": "paint.shape.update",
+        "params": {
+          "id": 1,
+          "shape": {
+            "center": [
+              0.5,
+              0.5
+            ],
+            "fill": {
+              "color": "#e8c547",
+              "type": "solid"
+            },
+            "kind": "circle",
+            "radius": 0.2
+          }
+        }
+      },
+      "id": "paint.shape.update",
+      "params": {
+        "id": {
+          "description": "Shape id to replace",
+          "type": "int"
+        },
+        "shape": {
+          "description": "Shape input without id: kind, geometry, fill and optional opacity",
+          "type": "object"
+        }
+      },
+      "preconditions": [
+        "Vector paint is unwrapped"
+      ],
+      "title": "Replace one Vector shape's geometry, fill and opacity",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "id": "paint.shape.remove",
+        "params": {
+          "id": 1
+        }
+      },
+      "id": "paint.shape.remove",
+      "params": {
+        "id": {
+          "description": "Shape id to delete",
+          "type": "int"
+        }
+      },
+      "preconditions": [
+        "Vector paint is unwrapped"
+      ],
+      "title": "Delete one Vector shape by id",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "channel": "base",
+        "id": "paint.shape.pick",
+        "layer": 0,
+        "uv": [
+          0.5,
+          0.5
+        ]
+      },
+      "id": "paint.shape.pick",
+      "params": {
+        "channel": {
+          "default": "base",
+          "enum": [
+            "base",
+            "roughness",
+            "metalness",
+            "height",
+            "occlusion",
+            "emissive"
+          ],
+          "type": "string"
+        },
+        "layer": {
+          "default": 0,
+          "range": [
+            0,
+            2
+          ],
+          "type": "int"
+        },
+        "uv": {
+          "description": "UV point in 0..=1",
+          "type": "vec2"
+        }
+      },
+      "preconditions": [
+        "Vector paint is unwrapped"
+      ],
+      "title": "Hit-test the topmost Vector shape in one layer at a UV point",
+      "undo": "none"
+    },
+    {
+      "example": {
+        "channel": "base",
+        "id": "paint.clear",
+        "layer": 0
+      },
+      "id": "paint.clear",
+      "params": {
+        "channel": {
+          "description": "Optional channel; omit to clear every layer",
+          "enum": [
+            "base",
+            "roughness",
+            "metalness",
+            "height",
+            "occlusion",
+            "emissive"
+          ],
+          "type": "string"
+        },
+        "layer": {
+          "default": 0,
+          "range": [
+            0,
+            2
+          ],
+          "type": "int"
+        }
+      },
+      "preconditions": [
+        "paint is unwrapped"
+      ],
+      "title": "Clear one paint layer or every layer",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "axis": "u",
+        "channel": "base",
+        "id": "paint.mirror",
+        "layer": 0
+      },
+      "id": "paint.mirror",
+      "params": {
+        "axis": {
+          "default": "u",
+          "enum": [
+            "u",
+            "v"
+          ],
+          "type": "string"
+        },
+        "channel": {
+          "default": "base",
+          "enum": [
+            "base",
+            "roughness",
+            "metalness",
+            "height",
+            "occlusion",
+            "emissive"
+          ],
+          "type": "string"
+        },
+        "layer": {
+          "default": 0,
+          "range": [
+            0,
+            2
+          ],
+          "type": "int"
+        }
+      },
+      "preconditions": [
+        "paint is unwrapped"
+      ],
+      "title": "Mirror one paint layer across the U or V UV axis",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "id": "select.all",
+        "mode": "face"
+      },
+      "id": "select.all",
+      "params": {
+        "mode": {
+          "default": "face",
+          "enum": [
+            "vert",
+            "edge",
+            "face",
+            "object"
+          ],
+          "type": "string"
+        }
+      },
+      "preconditions": [],
+      "title": "Select every vertex, edge or face",
+      "undo": "none"
+    },
+    {
+      "example": {
+        "id": "select.none"
+      },
+      "id": "select.none",
+      "params": {},
+      "preconditions": [],
+      "title": "Clear the selection",
+      "undo": "none"
+    },
+    {
+      "example": {
+        "id": "select.invert"
+      },
+      "id": "select.invert",
+      "params": {},
+      "preconditions": [],
+      "title": "Invert the selection of the current mode",
+      "undo": "none"
+    },
+    {
+      "example": {
+        "axis": "+Y",
+        "by": "normal",
+        "extend": false,
+        "id": "select.faces",
+        "tolerance_deg": 10.0
+      },
+      "id": "select.faces",
+      "params": {
+        "axis": {
+          "default": "+Y",
+          "description": "Normal direction; used when by is normal",
+          "enum": [
+            "+X",
+            "-X",
+            "+Y",
+            "-Y",
+            "+Z",
+            "-Z"
+          ],
+          "type": "string"
+        },
+        "by": {
+          "default": "normal",
+          "enum": [
+            "normal",
+            "index"
+          ],
+          "type": "string"
+        },
+        "extend": {
+          "default": false,
+          "type": "bool"
+        },
+        "indices": {
+          "description": "Optional; face indices used when by is index",
+          "min_items": 1,
+          "type": "int[]"
+        },
+        "tolerance_deg": {
+          "default": 10.0,
+          "description": "Largest angle between a face normal and axis; used when by is normal",
+          "range": [
+            0.0,
+            90.0
+          ],
+          "type": "float",
+          "unit": "deg"
+        }
+      },
+      "preconditions": [
+        "mesh has faces"
+      ],
+      "title": "Select faces by normal axis or by face index",
+      "undo": "none"
+    },
+    {
+      "example": {
+        "id": "select.grow"
+      },
+      "id": "select.grow",
+      "params": {},
+      "preconditions": [],
+      "title": "Add the neighbours of the selected elements",
+      "undo": "none"
+    },
+    {
+      "example": {
+        "id": "select.shrink"
+      },
+      "id": "select.shrink",
+      "params": {},
+      "preconditions": [],
+      "title": "Drop the selected elements that touch the outside",
+      "undo": "none"
+    },
+    {
+      "example": {
+        "id": "select.linked"
+      },
+      "id": "select.linked",
+      "params": {},
+      "preconditions": [
+        "selection has faces"
+      ],
+      "title": "Extend the face selection to every connected island",
+      "undo": "none"
+    },
+    {
+      "example": {
+        "id": "select.loop"
+      },
+      "id": "select.loop",
+      "params": {},
+      "preconditions": [
+        "selection has edges"
+      ],
+      "title": "Extend the edge selection along its loops",
+      "undo": "none"
+    },
+    {
+      "example": {
+        "id": "select.ring"
+      },
+      "id": "select.ring",
+      "params": {},
+      "preconditions": [
+        "selection has edges"
+      ],
+      "title": "Extend the edge selection along its quad rings",
+      "undo": "none"
+    },
+    {
+      "example": {
+        "id": "io.save",
+        "path": "/tmp/simp-example.simp"
+      },
+      "id": "io.save",
+      "params": {
+        "path": {
+          "type": "string"
+        }
+      },
+      "preconditions": [],
+      "title": "Save the document to a .simp file",
+      "undo": "none"
+    },
+    {
+      "example": {
+        "id": "io.load",
+        "path": "/tmp/simp-example.simp"
+      },
+      "id": "io.load",
+      "params": {
+        "path": {
+          "type": "string"
+        }
+      },
+      "preconditions": [],
+      "title": "Load a .simp file and replace the document",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "id": "io.import_glb",
+        "path": "/tmp/simp-example.glb"
+      },
+      "id": "io.import_glb",
+      "params": {
+        "path": {
+          "type": "string"
+        }
+      },
+      "preconditions": [],
+      "title": "Import a GLB mesh and replace the mesh",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "confirm_loss": true,
+        "format": "glb",
+        "id": "io.export",
+        "path": "/tmp/simp-example.glb"
+      },
+      "id": "io.export",
+      "params": {
+        "bake_resolution": {
+          "description": "Optional Vector paint bake side in pixels; defaults to the preview resolution and is refused without unwrapped Vector paint",
+          "range": [
+            64,
+            8192
+          ],
+          "type": "int"
+        },
+        "confirm_loss": {
+          "default": false,
+          "description": "Confirm the export when the loss preflight lists lost features; without it the export fails and lists them. Optional.",
+          "type": "bool"
+        },
+        "format": {
+          "default": "glb",
+          "enum": [
+            "glb",
+            "obj"
+          ],
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "preconditions": [],
+      "title": "Export mesh triangles and hair ribbons as GLB or OBJ + MTL",
+      "undo": "none"
+    },
+    {
+      "example": {
+        "cell": 256,
+        "confirm_loss": true,
+        "coverage": "hemi",
+        "id": "io.export_impostor",
+        "path": "/tmp/simp-card",
+        "shader": "bevy",
+        "views": "8x4"
+      },
+      "id": "io.export_impostor",
+      "params": {
+        "cell": {
+          "default": 256,
+          "range": [
+            128,
+            512
+          ],
+          "type": "int"
+        },
+        "confirm_loss": {
+          "default": false,
+          "description": "Confirm the export when the loss preflight lists lost features; without it the export fails and lists them. Optional.",
+          "type": "bool"
+        },
+        "coverage": {
+          "default": "hemi",
+          "enum": [
+            "hemi",
+            "full"
+          ],
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "shader": {
+          "default": "bevy",
+          "description": "primary shader in impostor.json: bevy (alias wesl) or wgsl; both shader files always ship",
+          "enum": [
+            "bevy",
+            "wgsl"
+          ],
+          "type": "string"
+        },
+        "views": {
+          "default": "8x4",
+          "description": "views as AXxEL, 4..16 x 2..8",
+          "type": "string"
+        }
+      },
+      "preconditions": [],
+      "title": "Bake the mesh and hair into an imposter card atlas",
+      "undo": "none"
+    },
+    {
+      "example": {
+        "confirm_loss": true,
+        "id": "io.export_vector_uvs",
+        "path": "/tmp/simp-vector-uvs"
+      },
+      "id": "io.export_vector_uvs",
+      "params": {
+        "confirm_loss": {
+          "default": false,
+          "description": "Confirm the export when the loss preflight lists lost features; without it the export fails and lists them. Optional.",
+          "type": "bool"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "preconditions": [
+        "Vector paint is unwrapped"
+      ],
+      "title": "Export Vector UVs as SVG layers, a manifest and a preview folder",
+      "undo": "none"
+    },
+    {
+      "example": {
+        "id": "edit.undo"
+      },
+      "id": "edit.undo",
+      "params": {},
+      "preconditions": [
+        "history has a previous step"
+      ],
+      "title": "Step back one edit",
+      "undo": "none"
+    },
+    {
+      "example": {
+        "id": "edit.redo"
+      },
+      "id": "edit.redo",
+      "params": {},
+      "preconditions": [
+        "history has a next step"
+      ],
+      "title": "Step forward one edit",
+      "undo": "none"
+    }
+  ],
+  "interfaces": {
+    "cli": {
+      "name": "SIMP CLI",
+      "note": "CLI is the current supported path for scripts, checks, shots and probes with `simp run`, `simp cmd`, `simp check`, `simp shot`, `simp docs` and `simp mcp`; the plugin uses the same CLI and command registry.",
+      "status": "supported"
+    },
+    "mcp": {
+      "name": "MCP",
+      "note": "MCP is deprecated in favor of the SIMP plugin, but still supported. The MCP dispatch layer exposes `list_commands`, `get_command_schema`, `run_commands`, `check_document` and `undo`. `simp mcp` (or the `simp-mcp` binary) starts the legacy JSON-RPC 2.0 stdio server; the plugin uses the same server.",
+      "status": "deprecated",
+      "supported": true
+    },
+    "plugin": {
+      "name": "SIMP (Simple Integrated Modeling Program) plugin",
+      "note": "Drop the portable Agent Plugins package in `plugins/simp/` into your project (link or copy the folder); it bundles the SIMP skill and starts the `simp` MCP server with `simp mcp`. Requires `simp` on PATH. The MCP session holds one empty document and has no open or save tool: run the script with `run_commands`, then run `io.save` with a `path` through `run_commands` to write the `.simp` package; run `io.load` with a `path` through `run_commands` to load an existing file.",
+      "preferred": true,
+      "status": "supported"
+    }
+  },
+  "version": 1
+}

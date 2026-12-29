@@ -1,0 +1,14 @@
+[package]
+name = "simp-tools"
+description = "SIMP command registry shared by the GUI, the CLI and MCP"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+simp-core = { path = "../simp-core" }
+simp-render = { path = "../simp-render" }
+glam.workspace = true
+serde.workspace = true
+serde_json.workspace = true

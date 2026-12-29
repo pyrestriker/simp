@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "commands": [
+    {
+      "id": "mesh.add_primitive",
+      "primitive": "cube",
+      "size": 1.0,
+      "poly": "low"
+    },
+    {
+      "id": "select.all",
+      "mode": "edge"
+    },
+    {
+      "id": "mesh.bevel",
+      "width": 0.05,
+      "segments": 3,
+      "profile": 0.5
+    },
+    {
+      "id": "smooth.shade",
+      "angle_deg": 50.0
+    }
+  ]
+}

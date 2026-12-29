@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "commands": [
+    {
+      "id": "mesh.add_primitive",
+      "primitive": "cube",
+      "size": 1.0,
+      "poly": "low"
+    },
+    {
+      "id": "select.faces",
+      "by": "normal",
+      "axis": "+Z"
+    },
+    {
+      "id": "mesh.draw",
+      "shape": "rect",
+      "plane_origin": [0.0, 0.0, 0.5],
+      "plane_normal": [0.0, 0.0, 1.0],
+      "points": [[-0.30, -0.25, 0.5], [0.30, 0.25, 0.5]]
+    },
+    {
+      "id": "mesh.push_pull",
+      "distance": -0.06
+    },
+    {
+      "id": "mesh.inset",
+      "thickness": 0.03
+    },
+    {
+      "id": "mesh.push_pull",
+      "distance": -0.02
+    },
+    {
+      "id": "smooth.shade",
+      "angle_deg": 30.0
+    }
+  ]
+}

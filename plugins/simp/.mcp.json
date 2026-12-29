@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "simp": {
+      "command": "simp",
+      "args": [
+        "mcp"
+      ]
+    }
+  }
+}

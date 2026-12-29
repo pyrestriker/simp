@@ -1,0 +1,91 @@
+{
+  "version": 1,
+  "commands": [
+    {
+      "id": "mesh.add_primitive",
+      "primitive": "cube",
+      "size": 0.8,
+      "poly": "low"
+    },
+    {
+      "id": "paint.unwrap",
+      "resolution": 256
+    },
+    {
+      "id": "paint.fill",
+      "channel": "base",
+      "layer": 0,
+      "color": "#b9b2a6"
+    },
+    {
+      "id": "paint.set",
+      "channel": "height",
+      "layer": 1,
+      "name": "Engraving",
+      "blend": "multiply",
+      "opacity": 1.0
+    },
+    {
+      "id": "paint.fill",
+      "channel": "height",
+      "layer": 1,
+      "value": 0.55
+    },
+    {
+      "id": "paint.stroke",
+      "channel": "height",
+      "layer": 1,
+      "value": 0.15,
+      "radius": 0.012,
+      "hardness": 0.7,
+      "flow": 1.0,
+      "dabs": [
+        {"uv": [0.25, 0.20]},
+        {"uv": [0.25, 0.35]},
+        {"uv": [0.25, 0.50]},
+        {"uv": [0.25, 0.65]},
+        {"uv": [0.25, 0.80]}
+      ]
+    },
+    {
+      "id": "paint.stroke",
+      "channel": "height",
+      "layer": 1,
+      "value": 0.15,
+      "radius": 0.012,
+      "hardness": 0.7,
+      "flow": 1.0,
+      "dabs": [
+        {"uv": [0.65, 0.20]},
+        {"uv": [0.65, 0.35]},
+        {"uv": [0.65, 0.50]},
+        {"uv": [0.65, 0.65]},
+        {"uv": [0.65, 0.80]}
+      ]
+    },
+    {
+      "id": "paint.set",
+      "channel": "base",
+      "layer": 1,
+      "name": "Wear",
+      "blend": "multiply",
+      "opacity": 0.6
+    },
+    {
+      "id": "paint.stroke",
+      "channel": "base",
+      "layer": 1,
+      "color": "#6f675d",
+      "radius": 0.008,
+      "hardness": 0.6,
+      "flow": 0.8,
+      "dabs": [
+        {"uv": [0.25, 0.20]},
+        {"uv": [0.25, 0.35]},
+        {"uv": [0.25, 0.50]},
+        {"uv": [0.25, 0.65]},
+        {"uv": [0.25, 0.80]}
+      ]
+    }
+  ]
+}

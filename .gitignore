@@ -1,0 +1,13 @@
+/target
+tools/bevy_glb_check/target
+tools/bevy_impostor_check/target
+*.simp
+!crates/simp-app/tests/fixtures/*.simp
+*.simp.autosave
+*.simp.bak
+/dist
+/freebuff-sites-build/
+/shots/
+/.cloud-attachments/
+/.freebuff/
+__pycache__/

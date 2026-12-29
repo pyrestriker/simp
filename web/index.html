@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SIMP — Browser Demo</title>
+  <link rel="icon" href="favicon.ico">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <canvas id="simp-canvas" aria-label="SIMP 3D editor"></canvas>
+  <div id="loading" class="overlay" role="status" aria-live="polite">
+    <div class="card">
+      <h1>SIMP</h1>
+      <p class="subtitle">Simple Integrated Modeling Program</p>
+      <p id="loading-text" class="muted">Loading the editor…</p>
+      <p id="loading-error" class="error" hidden></p>
+      <p id="demo-note" class="muted">This is a browser demo. More generator kinds, model exports and full UV unwrap are only in the Release version.</p>
+      <p class="muted small">Needs a browser with WebGPU or WebGL 2.</p>
+    </div>
+  </div>
+  <script type="module" src="index.js"></script>
+</body>
+</html>

@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "commands": [
+    {
+      "id": "mesh.add_primitive",
+      "primitive": "icosphere",
+      "size": 1.0
+    },
+    {
+      "id": "select.all",
+      "mode": "face"
+    },
+    {
+      "id": "hair.set",
+      "count": 96,
+      "length": 0.3,
+      "width": 0.012,
+      "segments": 5,
+      "curl": 0.2,
+      "seed": 7,
+      "color": "#3b2a1e",
+      "roughness": 0.6
+    },
+    {
+      "id": "hair.grow"
+    },
+    {
+      "id": "hair.stroke",
+      "tool": "comb",
+      "radius": 0.4,
+      "strength": 0.8,
+      "falloff": "smooth",
+      "smooth": false,
+      "symmetry": {
+        "x": false,
+        "y": false,
+        "z": false
+      },
+      "dabs": [
+        {
+          "point": [0.0, 0.9, 0.0],
+          "drag": [0.15, 0.0, 0.05],
+          "guide": 0
+        }
+      ]
+    }
+  ]
+}

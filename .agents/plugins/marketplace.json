@@ -1,0 +1,20 @@
+{
+  "name": "simp",
+  "interface": {
+    "displayName": "SIMP"
+  },
+  "plugins": [
+    {
+      "name": "simp",
+      "source": {
+        "source": "local",
+        "path": "./plugins/simp"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

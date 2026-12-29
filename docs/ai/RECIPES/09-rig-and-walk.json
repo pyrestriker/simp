@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "commands": [
+    {
+      "id": "mesh.generate",
+      "kind": "biped",
+      "seed": 3,
+      "size": 1.0,
+      "poly": "high"
+    },
+    {
+      "id": "rig.auto_bone"
+    },
+    {
+      "id": "rig.distance_weights",
+      "power": 4.0
+    },
+    {
+      "id": "anim.add_preset",
+      "preset": "walk",
+      "time": 0.0
+    },
+    {
+      "id": "rig.evaluate",
+      "time": 0.5
+    }
+  ]
+}

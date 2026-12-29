@@ -1,0 +1,103 @@
+{
+  "version": 1,
+  "commands": [
+    {
+      "id": "mesh.add_primitive",
+      "primitive": "cube",
+      "size": 0.8,
+      "poly": "low"
+    },
+    {
+      "id": "paint.unwrap",
+      "resolution": 256
+    },
+    {
+      "id": "paint.fill",
+      "channel": "base",
+      "layer": 0,
+      "color": "#8a5a2b"
+    },
+    {
+      "id": "paint.set",
+      "channel": "base",
+      "layer": 1,
+      "name": "Grain",
+      "blend": "overlay",
+      "opacity": 0.85
+    },
+    {
+      "id": "paint.stroke",
+      "channel": "base",
+      "layer": 1,
+      "color": "#4a2c17",
+      "radius": 0.025,
+      "hardness": 0.4,
+      "flow": 0.7,
+      "dabs": [
+        {"uv": [0.20, 0.15]},
+        {"uv": [0.21, 0.30]},
+        {"uv": [0.19, 0.45]},
+        {"uv": [0.20, 0.60]},
+        {"uv": [0.22, 0.75]},
+        {"uv": [0.21, 0.88]}
+      ]
+    },
+    {
+      "id": "paint.stroke",
+      "channel": "base",
+      "layer": 1,
+      "color": "#4a2c17",
+      "radius": 0.022,
+      "hardness": 0.4,
+      "flow": 0.6,
+      "dabs": [
+        {"uv": [0.40, 0.12]},
+        {"uv": [0.41, 0.27]},
+        {"uv": [0.39, 0.42]},
+        {"uv": [0.40, 0.58]},
+        {"uv": [0.42, 0.73]},
+        {"uv": [0.40, 0.86]}
+      ]
+    },
+    {
+      "id": "paint.stroke",
+      "channel": "base",
+      "layer": 1,
+      "color": "#3d2412",
+      "radius": 0.020,
+      "hardness": 0.5,
+      "flow": 0.65,
+      "dabs": [
+        {"uv": [0.60, 0.16]},
+        {"uv": [0.59, 0.31]},
+        {"uv": [0.61, 0.47]},
+        {"uv": [0.60, 0.62]},
+        {"uv": [0.58, 0.77]},
+        {"uv": [0.60, 0.90]}
+      ]
+    },
+    {
+      "id": "paint.stroke",
+      "channel": "base",
+      "layer": 1,
+      "color": "#3d2412",
+      "radius": 0.020,
+      "hardness": 0.5,
+      "flow": 0.65,
+      "dabs": [
+        {"uv": [0.80, 0.14]},
+        {"uv": [0.81, 0.29]},
+        {"uv": [0.79, 0.44]},
+        {"uv": [0.80, 0.60]},
+        {"uv": [0.82, 0.75]},
+        {"uv": [0.80, 0.88]}
+      ]
+    },
+    {
+      "id": "paint.fill",
+      "channel": "roughness",
+      "layer": 0,
+      "value": 0.72
+    }
+  ]
+}

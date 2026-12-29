@@ -1,0 +1,24 @@
+[package]
+name = "bevy-glb-check"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+# Keep this crate out of the root workspace: Bevy 0.20 is a heavy dependency
+# and must not enter the normal `cargo test --workspace` path.
+[workspace]
+
+[dependencies]
+bevy = { version = "0.20.1", default-features = false, features = [
+    "default_app",
+    "3d_bevy_render",
+    "multi_threaded",
+] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+serde_json = "1"
+simp-core = { path = "../../crates/simp-core" }
+simp-tools = { path = "../../crates/simp-tools" }
+
+[profile.dev]
+opt-level = 1

@@ -1,0 +1,14 @@
+{
+  "name": "simp",
+  "description": "SIMP (Simple Integrated Modeling Program) plugins.",
+  "owner": {
+    "name": "SIMP contributors"
+  },
+  "plugins": [
+    {
+      "name": "simp",
+      "source": "./plugins/simp",
+      "description": "SIMP (Simple Integrated Modeling Program): deterministic low-poly modelling skill and MCP tools for AI agents."
+    }
+  ]
+}
