@@ -3907,6 +3907,35 @@ current status.
   `packaging/build-web.sh` and `packaging/build-appimage.sh` no longer pass
   `--offline` to Cargo, so a fresh clone can fetch the crates it needs. M8
   project README and LICENSE are now present; `.deb` and profiling remain.
-- Initialized git on branch `main` and made the initial commit. No GitHub
-  remote, login, push or release was made: this machine has no GitHub CLI,
-  SSH keys or Git credentials. Updated `MAP.md` and `DIARY.md`.
+- Initialized git on branch `main` and made the initial commit. Installed
+  GitHub CLI 2.108.0 in `~/.local/bin/gh` (official `linux_amd64` tarball,
+  checksum verified), signed in as `pyrestriker` with the device flow
+  (`--hostname github.com --git-protocol https --web`), selected `gh` as the
+  Git credential helper and set the repo-local identity to `AceMcCrank
+  <3858960+pyrestriker@users.noreply.github.com>`. The initial commit author
+  was amended to that identity (commit `762df86`) and `main` was pushed to
+  the new public repository `https://github.com/pyrestriker/simp` (description
+  set, MIT license detected, default branch `main`). The first push to the
+  empty repository got HTTP 401 on `git-receive-pack`; a temporary helper
+  pushed the first commit, and later `git push` with the gh helper worked.
+  Temporary test branches `cred-test` and `cred-test2` were deleted. No
+  release was made. Updated `MAP.md` and `DIARY.md`.
+
+## 48. Clippy 1.100 lint fixes in simp-core (2026-12-29)
+
+- Fixed the five lint errors that stopped `cargo clippy --workspace
+  --all-targets --offline -- -D warnings` under Rust 1.100.1:
+  `explicit_counter_loop` in `mesh/mod.rs` (`to_triangles_visible` now loops
+  `for corner in 0..corners`), `type_complexity` in `paint/mod.rs` (new
+  private `CoverageAndSamples` alias for `coverage_with_samples`),
+  `too_many_arguments` in `paint/mod.rs` (new private `VectorPixelContext`
+  carries channel, resolution, default colour, opaque-layer flags, tile lists
+  and grid width for `vector_pixel`, `vector_texel_rgb` and their callers; the
+  old `#[allow(clippy::too_many_arguments)]` was removed), and two
+  `needless_range_loop` lints in `smooth/normals.rs` (`face_areas` and
+  `face_normals` now iterate with `enumerate`). No behaviour change.
+- Checks: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets
+  --offline -- -D warnings`, `cargo test --workspace --offline --
+  --test-threads=1` (909 passed, 0 failed) and `RUSTDOCFLAGS="-D warnings"
+  cargo doc --workspace --no-deps --offline` all pass. `MAP.md` unchanged
+  (private helpers only); `DIARY.md` updated.

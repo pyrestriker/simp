@@ -4702,3 +4702,39 @@ Follow-up pass after the audit of the same fix:
 - Initialized git on branch `main` and made the initial commit. No GitHub
   remote, login, push or release was made: this machine has no `gh`, SSH keys
   or Git credentials. Updated `MAP.md` and `PLAN.md` (§47).
+
+## 2026-12-29 — GitHub CLI sign-in, pyrestriker/simp repository, simp-core clippy fixes
+
+- Installed GitHub CLI 2.108.0 to `~/.local/bin/gh` (official
+  `gh_2.108.0_linux_amd64.tar.gz`, sha256 checked against
+  `gh_2.108.0_checksums.txt`). Started `gh auth login --hostname github.com
+  --git-protocol https --web` with `GH_BROWSER=echo` so no desktop browser was
+  opened; the user approved the device code and the flow logged in as
+  `pyrestriker` (scopes `gist`, `read:org`, `repo`, `workflow`; refreshable
+  expiring token; credentials in `~/.config/gh/hosts.yml`; global git helper
+  `gh auth git-credential` for github.com and gist.github.com).
+- Set repo-local `user.name = AceMcCrank` and `user.email =
+  3858960+pyrestriker@users.noreply.github.com`, amended the initial commit
+  (`762df86`, pushed) and created the public repository
+  `https://github.com/pyrestriker/simp` (description "SIMP (Simple Integrated
+  Modeling Program): ...", MIT license detected, default branch `main`).
+  `gh repo create ... --push` and a retry got `RPC failed; HTTP 401` on the
+  first push to the empty repository; the same token worked with curl and the
+  push succeeded with a temporary plain helper. After that, normal `git push`
+  with the gh helper worked (verified by temporary `cred-test` and
+  `cred-test2` branches, then deleted). `git ls-remote origin` shows only
+  `main`.
+- Fixed the five existing `simp-core` clippy lints under Rust 1.100.1:
+  `to_triangles_visible` loops `for corner in 0..corners` instead of a
+  separate counter; new `CoverageAndSamples` alias for
+  `coverage_with_samples`; new `VectorPixelContext` struct holds the shared
+  Vector channel/resolution/default colour/opaque-layer/tile/grid state for
+  `vector_pixel` and `vector_texel_rgb`, removing the old
+  `#[allow(clippy::too_many_arguments)]`; `corner_normals_by_half_edge`
+  iterates `face_areas` and `face_normals` with `enumerate` instead of
+  indexing by a range variable. No behaviour change.
+- Checks: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets
+  --offline -- -D warnings`, `cargo test --workspace --offline --
+  --test-threads=1` (909 passed, 0 failed), and `RUSTDOCFLAGS="-D warnings"
+  cargo doc --workspace --no-deps --offline` pass. `MAP.md` unchanged
+  (private helpers only); `PLAN.md` §47 updated and §48 added.

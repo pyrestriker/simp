@@ -595,8 +595,7 @@ impl Mesh {
             let start = self.faces[f].he;
             let mut cur = start;
             let base = tri.positions.len() as u32;
-            let mut corner = 0usize;
-            for _ in 0..corners {
+            for corner in 0..corners {
                 let he = &self.hes[cur.index()];
                 tri.positions
                     .push(self.verts[he.origin.index()].pos.to_array());
@@ -605,7 +604,6 @@ impl Mesh {
                     let last = base + corner as u32;
                     tri.indices.extend_from_slice(&[base, last - 1, last]);
                 }
-                corner += 1;
                 cur = he.next;
                 if cur == start {
                     break;

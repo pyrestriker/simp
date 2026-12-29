@@ -471,6 +471,10 @@ struct CachedCoverage {
     samples: Option<Arc<Vec<u16>>>,
 }
 
+/// Coverage mask and 4x4 chart sample masks returned by
+/// `coverage_with_samples`.
+type CoverageAndSamples = (Arc<Vec<u8>>, Arc<Vec<u16>>);
+
 /// Shared UV layout with a unique version number for cheap change checks.
 /// Clones of one paint share this allocation.
 #[derive(Clone, Debug)]
@@ -1655,10 +1659,7 @@ impl Paint {
     /// Cached coverage and 4x4 chart sample masks of the UV layout at
     /// `resolution`, rasterized once and shared by every channel and paint
     /// clone until the UV layout changes.
-    fn coverage_with_samples(
-        &self,
-        resolution: u32,
-    ) -> Result<(Arc<Vec<u8>>, Arc<Vec<u16>>), String> {
+    fn coverage_with_samples(&self, resolution: u32) -> Result<CoverageAndSamples, String> {
         {
             let cache = self
                 .coverage_cache
@@ -1733,39 +1734,29 @@ impl Paint {
             .collect()
     }
 
-    /// RGB of one texel of `channel` from cached coverage, samples and tiles.
-    #[allow(clippy::too_many_arguments)]
+    /// RGB of one texel from a channel context, cached coverage and samples.
     fn vector_texel_rgb(
         &self,
-        channel: Channel,
-        resolution: u32,
-        res: usize,
-        default_rgb: [u8; 3],
-        opaque_solid_layers: &[bool; LAYER_COUNT],
+        context: &VectorPixelContext<'_>,
         coverage: &[u8],
         sample_coverage: &[u16],
         index: usize,
-        grid: usize,
-        tiles: &[VectorTiles],
     ) -> [u8; 3] {
         if coverage[index] == 0 {
-            return default_rgb;
+            return context.default_rgb;
         }
+        let res = context.resolution as usize;
         let x = index % res;
         let y = index / res;
         let uv = [
-            (x as f32 + 0.5) / resolution as f32,
-            (y as f32 + 0.5) / resolution as f32,
+            (x as f32 + 0.5) / context.resolution as f32,
+            (y as f32 + 0.5) / context.resolution as f32,
         ];
         self.vector_pixel(
-            channel,
+            context,
             uv,
-            resolution,
-            default_rgb,
-            opaque_solid_layers,
             sample_coverage[index],
-            (y / VECTOR_TILE) * grid + x / VECTOR_TILE,
-            tiles,
+            (y / VECTOR_TILE) * context.grid + x / VECTOR_TILE,
         )
     }
 
@@ -1855,14 +1846,10 @@ impl Paint {
 
     fn vector_pixel(
         &self,
-        channel: Channel,
+        context: &VectorPixelContext<'_>,
         uv: [f32; 2],
-        resolution: u32,
-        default_rgb: [u8; 3],
-        opaque_solid_layers: &[bool; LAYER_COUNT],
         sample_coverage: u16,
         tile: usize,
-        tiles: &[VectorTiles],
     ) -> [u8; 3] {
         // Samples outside the UV chart are background; shape coverage is
         // relative to the samples inside the chart so a chart-edge texel
@@ -1873,20 +1860,20 @@ impl Paint {
             sample_coverage
         };
         let chart_count = chart_mask.count_ones();
-        let mut rgb = default_rgb;
+        let mut rgb = context.default_rgb;
         for layer_index in 0..LAYER_COUNT {
-            let Some(record) = self.vector.layer(channel, layer_index) else {
+            let Some(record) = self.vector.layer(context.channel, layer_index) else {
                 continue;
             };
             if record.shapes.is_empty() {
                 continue;
             }
-            let layer = &self.channels[channel.index()].layers[layer_index];
+            let layer = &self.channels[context.channel.index()].layers[layer_index];
             if layer.opacity <= 0.0 {
                 continue;
             }
-            let layer_tiles = &tiles[layer_index];
-            let pixel = if opaque_solid_layers[layer_index] {
+            let layer_tiles = &context.tiles[layer_index];
+            let pixel = if context.opaque_solid_layers[layer_index] {
                 // Opaque solid shapes: resolve the top shape at each 4x4
                 // subsample so adjacent shapes share coverage with no seam.
                 // Walk topmost first and stop when every chart sample has a
@@ -1899,11 +1886,15 @@ impl Paint {
                     }
                     let shape = &record.shapes[shape_index as usize];
                     if shape.opacity <= 0.0
-                        || !pixel_touches(uv, resolution, layer_tiles.bounds[shape_index as usize])
+                        || !pixel_touches(
+                            uv,
+                            context.resolution,
+                            layer_tiles.bounds[shape_index as usize],
+                        )
                     {
                         continue;
                     }
-                    let hits = shape.sample_mask_at(uv, resolution) & chart_mask & !mask;
+                    let hits = shape.sample_mask_at(uv, context.resolution) & chart_mask & !mask;
                     if hits == 0 {
                         continue;
                     }
@@ -1941,11 +1932,15 @@ impl Paint {
                 for &shape_index in &layer_tiles.tiles[tile] {
                     let shape = &record.shapes[shape_index as usize];
                     if shape.opacity <= 0.0
-                        || !pixel_touches(uv, resolution, layer_tiles.bounds[shape_index as usize])
+                        || !pixel_touches(
+                            uv,
+                            context.resolution,
+                            layer_tiles.bounds[shape_index as usize],
+                        )
                     {
                         continue;
                     }
-                    let hits = shape.sample_mask_at(uv, resolution) & chart_mask;
+                    let hits = shape.sample_mask_at(uv, context.resolution) & chart_mask;
                     if hits == 0 {
                         continue;
                     }
@@ -1966,7 +1961,7 @@ impl Paint {
                 layer.blend,
                 rgb,
                 [pixel[0], pixel[1], pixel[2]],
-                default_rgb,
+                context.default_rgb,
             );
             for slot in 0..3 {
                 let value = rgb[slot] as f32 * (1.0 - src_alpha) + blended[slot] as f32 * src_alpha;
@@ -2003,23 +1998,19 @@ impl Paint {
             return Ok(out);
         }
         let (coverage, sample_coverage) = self.coverage_with_samples(resolution)?;
-        let opaque_solid_layers = self.vector_opaque_solid_layers(channel);
         let grid = res.div_ceil(VECTOR_TILE).max(1);
         let tiles = self.vector_tiles(channel, resolution, res);
+        let context = VectorPixelContext {
+            channel,
+            resolution,
+            default_rgb,
+            opaque_solid_layers: self.vector_opaque_solid_layers(channel),
+            tiles: &tiles,
+            grid,
+        };
         let mut out = vec![0u8; texels * 4];
         fill_rgba_rect(&mut out, res, (0, 0, res, res), |index| {
-            self.vector_texel_rgb(
-                channel,
-                resolution,
-                res,
-                default_rgb,
-                &opaque_solid_layers,
-                &coverage,
-                &sample_coverage,
-                index,
-                grid,
-                &tiles,
-            )
+            self.vector_texel_rgb(&context, &coverage, &sample_coverage, index)
         });
         if bleed {
             bleed_padding(&mut out, &coverage, res, PADDING_PX as usize);
@@ -2089,9 +2080,16 @@ impl Paint {
             return Some(out);
         }
         let (coverage, sample_coverage) = self.coverage_with_samples(resolution).ok()?;
-        let opaque_solid_layers = self.vector_opaque_solid_layers(channel);
         let grid = res.div_ceil(VECTOR_TILE).max(1);
         let tiles = self.vector_tiles(channel, resolution, res);
+        let context = VectorPixelContext {
+            channel,
+            resolution,
+            default_rgb,
+            opaque_solid_layers: self.vector_opaque_solid_layers(channel),
+            tiles: &tiles,
+            grid,
+        };
         // Expand by the bleed radius so the padding matches a full composite:
         // a covered texel outside the expanded rectangle is more than PADDING_PX
         // steps from every texel inside the requested rectangle.
@@ -2104,18 +2102,7 @@ impl Paint {
         let eh = ey1 - ey0;
         let mut expanded = vec![0u8; ew * eh * 4];
         fill_rgba_rect(&mut expanded, res, (ex0, ey0, ew, eh), |index| {
-            self.vector_texel_rgb(
-                channel,
-                resolution,
-                res,
-                default_rgb,
-                &opaque_solid_layers,
-                &coverage,
-                &sample_coverage,
-                index,
-                grid,
-                &tiles,
-            )
+            self.vector_texel_rgb(&context, &coverage, &sample_coverage, index)
         });
         bleed_padding_region(&mut expanded, &coverage, res, ex0, ey0, ew, eh, pad);
         for row in 0..h {
@@ -2212,20 +2199,18 @@ impl Paint {
         if !covered {
             return Some(default_rgb);
         }
-        let opaque_solid_layers = self.vector_opaque_solid_layers(channel);
         let grid = res.div_ceil(VECTOR_TILE).max(1);
         let tiles = self.vector_tiles(channel, resolution, res);
-        let tile = (y / VECTOR_TILE) * grid + x / VECTOR_TILE;
-        Some(self.vector_pixel(
+        let context = VectorPixelContext {
             channel,
-            center,
             resolution,
             default_rgb,
-            &opaque_solid_layers,
-            sample_mask,
-            tile,
-            &tiles,
-        ))
+            opaque_solid_layers: self.vector_opaque_solid_layers(channel),
+            tiles: &tiles,
+            grid,
+        };
+        let tile = (y / VECTOR_TILE) * grid + x / VECTOR_TILE;
+        Some(self.vector_pixel(&context, center, sample_mask, tile))
     }
 
     /// Composite one channel at a smaller preview side for the UV Editor.
@@ -3214,6 +3199,18 @@ fn bleed_padding_region(
 struct VectorTiles {
     tiles: Vec<Vec<u32>>,
     bounds: Vec<[f32; 4]>,
+}
+
+/// Per-channel Vector paint context for `vector_pixel`: channel, resolution,
+/// background colour, opaque-layer flags, per-layer tile lists and tile grid
+/// width.
+struct VectorPixelContext<'a> {
+    channel: Channel,
+    resolution: u32,
+    default_rgb: [u8; 3],
+    opaque_solid_layers: [bool; LAYER_COUNT],
+    tiles: &'a [VectorTiles],
+    grid: usize,
 }
 
 /// Per-tile lists of shape indices of one layer that can touch a texel in the

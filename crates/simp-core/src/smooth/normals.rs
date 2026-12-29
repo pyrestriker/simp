@@ -111,9 +111,8 @@ pub(crate) fn corner_normals_by_half_edge(mesh: &Mesh, angle_deg: f32) -> Vec<Ve
     }
 
     let mut sums: Vec<Vec3> = vec![Vec3::ZERO; half_edges];
-    for f in 0..face_count {
+    for (f, &area) in face_areas.iter().enumerate() {
         let face = FaceId::new(f as u32);
-        let area = face_areas[f];
         let start = mesh.face_he(face);
         let mut cur = start;
         for _ in 0..half_edges {
@@ -127,7 +126,7 @@ pub(crate) fn corner_normals_by_half_edge(mesh: &Mesh, angle_deg: f32) -> Vec<Ve
     }
 
     let mut normals: Vec<Vec3> = vec![Vec3::ZERO; half_edges];
-    for f in 0..face_count {
+    for (f, &face_normal) in face_normals.iter().enumerate() {
         let face = FaceId::new(f as u32);
         let start = mesh.face_he(face);
         let mut cur = start;
@@ -137,7 +136,7 @@ pub(crate) fn corner_normals_by_half_edge(mesh: &Mesh, angle_deg: f32) -> Vec<Ve
             normals[cur.index()] = if sum.length_squared() > 1e-12 {
                 sum.normalize()
             } else {
-                face_normals[f]
+                face_normal
             };
             cur = mesh.he_next(cur);
             if cur == start {
