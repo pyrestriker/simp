@@ -4764,3 +4764,67 @@ Follow-up pass after the audit of the same fix:
   cache was saved. The render suites took 8.98 s and 10.22 s, matching the
   local lavapipe run. Run URL:
   https://github.com/pyrestriker/simp/actions/runs/52571032558
+
+## 2026-12-29 — Windows x86_64 EXE build and Wine test
+
+- Local build tools: added the `x86_64-pc-windows-msvc` rustup target,
+  installed `cargo-xwin` 0.25.0 (`cargo install cargo-xwin --locked`, Rust
+  1.100.1), used LLVM 19.1.7 `clang`/`lld-link`/`llvm-lib`/`llvm-rc` with a
+  `clang-cl` wrapper (`clang --driver-mode=cl`), and cached the xwin CRT/SDK
+  in `~/.cache/cargo-xwin` (2.1 GB).
+- Windows support changes: `settings.rs` uses `%APPDATA%\simp\settings.json`
+  (else `%USERPROFILE%\AppData\Roaming\simp\settings.json`) via
+  `config_root_from_windows`; `picker.rs` Home prefers `USERPROFILE` on
+  Windows; `vector_export.rs` removes an existing empty target folder before
+  the staging rename on Windows. File overwrites already work because Rust's
+  Windows `fs::rename` uses `MoveFileExW(MOVEFILE_REPLACE_EXISTING)`.
+- Added `packaging/build-windows.sh` and `packaging/README-windows.md`.
+  `cargo xwin build --release -p simp-app --locked --target
+  x86_64-pc-windows-msvc` built a 21 MB `simp.exe` in 3 min 21 s; the script
+  wrote `dist/SIMP-0.1.0-windows-x86_64.exe` (sha256
+  `6961b4814d6eb208cc0496a5c56552cf4219fd798805e3e38d87b8c5b10ae5ff`), its
+  `.sha256`, and copied `README-windows.md`. `cargo xwin check --workspace
+  --all-targets --locked --target x86_64-pc-windows-msvc` passes.
+- Wine test: Lutris Wine-GE 8-26 runner (`wine-8.0-3001-g39021e609a2
+  (Staging)`), private `WINEPREFIX=/tmp/simp-wine-probe`,
+  `WINEDLLOVERRIDES=mscoree,mshtml=`, `WINEDEBUG=-all`, private Xvfb `:97`
+  (1280x800), Mesa lavapipe (`lvp_icd.json`) and `WGPU_BACKEND=vulkan`.
+  Passed: `--version` (`simp 0.1.0`), `--help`, `cmd ... --json`, `run
+  script.json --doc model.simp --json` create and overwrite, `check
+  model.simp --json`, `check tree.simp` (tracked fixture), `shot model.simp`
+  iso/front with overwrite, `shot tree.simp` (1280x800 PNGs viewed: red cube
+  and green tree on the grid), APNG export and overwrite (2 frames), PNG
+  frame folders new and pre-existing empty, Vector UV export into a
+  pre-existing empty folder, `mcp` initialize and `tools/list`, and the GUI
+  (`--open model.simp` and `--open tree.simp`, `--frames 8 --shot --ui-shot`:
+  12 frames at 30/32 fps, `wgpu Vulkan`; both 1280x800 window screenshots
+  viewed, showing the full shell and viewport). Under Wine the default wgpu
+  backend fails with `RequestDeviceError ... Device(Lost)` (DX12 path), so
+  the window needs `WGPU_BACKEND=vulkan`; winevulkan also needs an X display
+  for headless `shot`. Not tested on physical Windows hardware. No release
+  was published and `dist/` stays ignored. Updated `README.md`, `AGENTS.md`,
+  `MAP.md`, `PLAN.md` (§50) and `BACKLOG.md`.
+- Audit pass fixes: the first EXE imported `MSVCP140.dll` and
+  `VCRUNTIME140.dll`; `build-windows.sh` now adds
+  `RUSTFLAGS="... -C target-feature=+crt-static"`, checks the Clang tools
+  before installing target/`cargo-xwin`, and builds the LLVM PATH list with a
+  nullglob array. Rebuilt in 2 min 49 s: 21 MB, sha256
+  `924c1c5f2f453c2e363f52580448e66ac3103a5ecada996c94ca12eb52db4b2f`;
+  `llvm-readobj --coff-imports` lists only Windows system DLLs (no MSVCP140,
+  VCRUNTIME140 or api-ms-win-crt-*). The only cargo warning is LNK4099 for
+  missing PDBs inside `libcmt.lib`/`libvcruntime.lib`. `main.rs::
+  running_under_wine` finds `wine_get_version` in `ntdll.dll` and sets
+  `WGPU_BACKEND=vulkan` before GUI creation when unset. Re-ran on the rebuilt
+  EXE under Wine: `--version`, `check model.simp --json`, `run script.json
+  --doc model.simp --json` overwrite, Vector UV export into a pre-existing
+  empty folder, a `.bat` via `wine cmd /c` (`cmd mesh.add_primitive
+  "{\"primitive\":\"cube\"}" --json` and `echo {...}| simp.exe mcp`), and
+  the GUI with `WGPU_BACKEND` unset (12 frames, 29 fps, `wgpu Vulkan`, UI
+  screenshot viewed). `config_root_from_windows` and its test are gated
+  `any(windows, test)` with absolute temp-dir paths so the test runs on Linux;
+  `vector_export::write_folder` recreates the removed empty target folder if
+  the Windows rename fails; `packaging/README-windows.md` now labels PowerShell
+  examples, gives Command Prompt quoting, lists `clang lld llvm` and shows the
+  Xvfb start command. Final Linux checks: fmt, clippy, tests (910 passed, 0
+  failed, 2 ignored) and rustdoc pass; `cargo xwin check --workspace
+  --all-targets --locked --offline --target x86_64-pc-windows-msvc` passes.

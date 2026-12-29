@@ -3964,3 +3964,78 @@ current status.
   reported 909 passed, 0 failed, 2 ignored, with render suites taking 8.98 s
   and 10.22 s as in the local lavapipe run. URL:
   https://github.com/pyrestriker/simp/actions/runs/52571032558
+
+## 50. Windows x86_64 EXE build and Wine test (2026-12-29)
+
+- Request: build a Windows EXE for Windows users and test it with Wine. The
+  workspace already compiled for `x86_64-pc-windows-msvc`. Windows support
+  changes: `settings.rs` uses `%APPDATA%\simp\settings.json` (absolute
+  `APPDATA`, else `%USERPROFILE%\AppData\Roaming`) through
+  `config_root_from_windows`, keeping the XDG/HOME rule on Linux; `picker.rs`
+  Home prefers `USERPROFILE` on Windows (Wine also sets `HOME` to a Unix
+  path); `vector_export::write_folder` removes an existing empty target folder
+  before the staging rename on Windows, because Windows cannot rename a folder
+  over an existing folder. File overwrites needed no change: Rust's
+  `std::fs::rename` on Windows calls `MoveFileExW` with
+  `MOVEFILE_REPLACE_EXISTING`.
+- Build: added `packaging/build-windows.sh` and `packaging/README-windows.md`.
+  The script installs the `x86_64-pc-windows-msvc` target and `cargo-xwin`
+  when missing, finds LLVM `clang`/`lld-link`/`llvm-lib`/`llvm-rc` (wrapping
+  `clang` as `clang-cl` when needed), runs `cargo xwin build --release -p
+  simp-app --locked --target x86_64-pc-windows-msvc`, copies the 21 MB
+  `simp.exe` to `dist/SIMP-0.1.0-windows-x86_64.exe`, writes its `.sha256` and
+  copies `README-windows.md` to `dist/`. Local tools: `cargo-xwin` 0.25.0
+  built with Rust 1.100.1, LLVM 19.1.7 tools, a `clang-cl` wrapper
+  (`clang --driver-mode=cl`) and the xwin CRT/SDK cache in
+  `~/.cache/cargo-xwin`. `cargo xwin check --workspace --all-targets --locked
+  --target x86_64-pc-windows-msvc` and `cargo fmt --all --check` pass.
+- Wine test (2026-12-29): used the installed Lutris Wine-GE 8-26 runner
+  (`wine-8.0-3001-g39021e609a2 (Staging)`) with a private prefix under `/tmp`,
+  `WINEDLLOVERRIDES=mscoree,mshtml=`, private Xvfb `:97` at 1280x800, Mesa
+  lavapipe (`VK_ICD_FILENAMES` and `VK_DRIVER_FILES` set to `lvp_icd.json`),
+  `WGPU_BACKEND=vulkan` and `WINEDEBUG=-all`. Passed: `--version` (`simp
+  0.1.0`), `--help`, `cmd mesh.add_primitive ... --json`, `run script.json
+  --doc model.simp --json` create and overwrite, `check model.simp --json`,
+  `check tree.simp` (tracked fixture), `shot model.simp` iso and front plus
+  overwriting the existing PNG, `shot tree.simp` (1280x800 PNGs viewed: red
+  cube and green tree on the grid), APNG export and overwrite (`anim.apng`, 2
+  frames), PNG frame folders new and pre-existing empty, Vector UV export into
+  a pre-existing empty folder (the `vector_export` Windows fix), `mcp`
+  initialize and `tools/list`, and the GUI with `--open model.simp --frames 8
+  --shot --ui-shot` and `--open tree.simp --frames 8 --ui-shot` (12 frames,
+  30-32 fps, `wgpu Vulkan`; both 1280x800 window screenshots viewed). Under
+  Wine the default wgpu backend fails with `RequestDeviceError ...
+  Device(Lost)` (Wine DX12 path), so the window needs `WGPU_BACKEND=vulkan`;
+  winevulkan also needs an X display even for headless `shot`. Not tested on
+  physical Windows hardware. The EXE is not committed (`dist/` is ignored) and
+  no release was published.
+- Audit pass: the first EXE imported `MSVCP140.dll` and `VCRUNTIME140.dll`, so
+  it would fail on a clean Windows machine without the VC++ Redistributable.
+  `build-windows.sh` now links the static MSVC CRT
+  (`-C target-feature=+crt-static`), checks the Clang tools before installing
+  the Rust target and `cargo-xwin`, and builds the LLVM PATH list without
+  unquoted `ls`. The rebuilt EXE (2 min 49 s, sha256
+  `924c1c5f2f453c2e363f52580448e66ac3103a5ecada996c94ca12eb52db4b2f`)
+  imports only Windows system DLLs (checked with `llvm-readobj
+  --coff-imports`: kernel32, ntdll, user32, gdi32, dwmapi, dxgi, ole32,
+  oleaut32, shell32, setupapi, opengl32, imm32, uxtheme, bcryptprimitives,
+  api-ms-win-core-synch-l1-2-0; no `MSVCP140.dll`, `VCRUNTIME140.dll` or
+  `api-ms-win-crt-*`). The one cargo warning is `LNK4099` missing PDB paths
+  for `libcmt.lib`/`libvcruntime.lib`; the build succeeds. `main.rs::
+  running_under_wine` checks `wine_get_version` in `ntdll.dll` and sets
+  `WGPU_BACKEND=vulkan` for GUI startup when the variable is unset; the
+  rebuilt EXE's GUI passed under Wine with no backend override (12 frames,
+  29 fps, `wgpu Vulkan`, 1280x800 UI screenshot viewed).
+  `config_root_from_windows` and its test are now gated `any(windows, test)`
+  with absolute temp-dir paths, so the Windows settings-folder rule runs on
+  Linux (test count 910); `vector_export::write_folder` recreates the removed
+  empty target folder if the Windows rename fails; `packaging/README-windows.md`
+  fixes Command Prompt JSON quoting (verified with `cmd /c` under Wine,
+  including `echo ... | simp.exe mcp`), lists `clang lld llvm` and shows the
+  Xvfb start command. Re-ran on the rebuilt EXE under Wine: `--version`,
+  `check model.simp --json`, `run script.json --doc model.simp --json`
+  overwrite, Vector UVs export into a pre-existing empty folder, `cmd.bat`
+  quoting and MCP pipe, and the GUI without `WGPU_BACKEND`. Linux checks after
+  the audit fixes: fmt, clippy, 910 passed/0 failed/2 ignored, rustdoc and
+  `cargo xwin check --workspace --all-targets --locked --offline --target
+  x86_64-pc-windows-msvc` all pass.

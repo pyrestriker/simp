@@ -78,6 +78,27 @@ script uses
 `APPIMAGE_EXTRACT_AND_RUN=1` because `bwrap` blocks FUSE mounts, so direct FUSE
 launch on Ubuntu 22.04 outside a sandbox is not covered.
 
+Build the x86_64 Windows EXE from x86_64 Linux with
+`./packaging/build-windows.sh` (`cargo-xwin` 0.25.0, Rust target
+`x86_64-pc-windows-msvc`, LLVM `clang`/`lld-link`/`llvm-lib`/`llvm-rc`; the
+script checks the tools first, installs the target and `cargo-xwin` if
+missing, wraps `clang` as `clang-cl` when needed, and links the static MSVC
+CRT with `-C target-feature=+crt-static` so the EXE needs no VC++
+Redistributable DLLs). It writes `dist/SIMP-0.1.0-windows-x86_64.exe`, its
+`.sha256` and `dist/README-windows.md`. Wine test recipe (2026-12-29): use the
+Lutris Wine-GE runner
+(`~/.local/share/lutris/runners/wine/wine-ge-8-26-x86_64/bin/wine64`) with a
+private `WINEPREFIX` under `/tmp` and `WINEDLLOVERRIDES=mscoree,mshtml=`;
+Wine's Vulkan driver needs an X display, so start a private
+`Xvfb :97 -screen 0 1280x800x24` and set `DISPLAY=:97`,
+`VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json`, `VK_DRIVER_FILES`
+and `WINEDEBUG=-all`. On Windows `main.rs::running_under_wine` finds
+`wine_get_version` in `ntdll.dll` and sets `WGPU_BACKEND=vulkan` for GUI
+startup when the variable is unset, because Wine's DX12 path gives a lost
+device; `WGPU_BACKEND=vulkan` can also be set explicitly. `simp.exe shot ...`
+renders with `wgpu Vulkan`; the GUI runs with `--frames 8 --shot file.png
+--ui-shot file.png`.
+
 Painted GLB export check (standalone, not in the workspace checks):
 `tools/bevy_glb_check/run.sh` builds the 1 m painted cube fixture, exports it
 with `io.export`, renders it offscreen in headless Bevy 0.20.1 and runs 33
@@ -755,10 +776,13 @@ See `MAP.md` for the latest verified test count and state.
   Tessellation, Paint, LastCommand and SelectionButtons.
 - Settings persistence lives in `crates/simp-app/src/settings.rs` (`Settings`,
   `ShortcutAction`, `ShortcutMode`, `SHORTCUT_KEYS`, `settings_path`,
-  `load_settings`, `store_settings`, and the private `config_root_from` helper).
-  Simp v1 is Linux only, so the folder follows the XDG rule:
-  `$XDG_CONFIG_HOME/simp/settings.json` when that variable is absolute, else
-  `~/.config/simp/settings.json`; a relative `XDG_CONFIG_HOME` is ignored.
+  `load_settings`, `store_settings`, private `config_root_from` on Linux and
+  `config_root_from_windows` on Windows). On Linux the folder follows the XDG
+  rule: `$XDG_CONFIG_HOME/simp/settings.json` when that variable is absolute,
+  else `~/.config/simp/settings.json`; a relative `XDG_CONFIG_HOME` is ignored.
+  On Windows it is `%APPDATA%\simp\settings.json` when `APPDATA` is absolute,
+  else `%USERPROFILE%\AppData\Roaming\simp\settings.json`; the picker Home
+  button prefers `USERPROFILE` on Windows.
   `App` stores one `settings: Settings` value plus `settings_storage:
   Option<SettingsStorage>` (`File(path)` on desktop, `Browser` on wasm, `None`
   in tests without storage); `App::new` loads the file through `settings_path`

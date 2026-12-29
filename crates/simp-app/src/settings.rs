@@ -349,7 +349,7 @@ pub(crate) fn settings_to_text(settings: &Settings) -> String {
 /// The user config folder for the given environment values.
 ///
 /// On Linux a relative `XDG_CONFIG_HOME` is ignored and `HOME/.config` is used.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(windows)))]
 fn config_root_from(xdg_config_home: Option<&Path>, home: Option<&Path>) -> Option<PathBuf> {
     xdg_config_home
         .filter(|path| path.is_absolute())
@@ -357,13 +357,35 @@ fn config_root_from(xdg_config_home: Option<&Path>, home: Option<&Path>) -> Opti
         .or_else(|| home.map(|home| home.join(".config")))
 }
 
+/// The user config folder on Windows: an absolute `APPDATA`, else
+/// `USERPROFILE/AppData/Roaming`.
+#[cfg(any(windows, test))]
+fn config_root_from_windows(appdata: Option<&Path>, home: Option<&Path>) -> Option<PathBuf> {
+    appdata
+        .filter(|path| path.is_absolute())
+        .map(Path::to_path_buf)
+        .or_else(|| {
+            home.filter(|path| path.is_absolute())
+                .map(|home| home.join("AppData").join("Roaming"))
+        })
+}
+
 /// The saved settings file path, or `None` when there is no config folder.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn settings_path() -> Option<PathBuf> {
-    let xdg = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    config_root_from(xdg.as_deref(), home.as_deref())
-        .map(|dir| dir.join("simp").join(SETTINGS_FILE))
+    #[cfg(windows)]
+    let root = {
+        let appdata = std::env::var_os("APPDATA").map(PathBuf::from);
+        let home = std::env::var_os("USERPROFILE").map(PathBuf::from);
+        config_root_from_windows(appdata.as_deref(), home.as_deref())
+    };
+    #[cfg(not(windows))]
+    let root = {
+        let xdg = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        config_root_from(xdg.as_deref(), home.as_deref())
+    };
+    root.map(|dir| dir.join("simp").join(SETTINGS_FILE))
 }
 
 /// Read the saved settings. A missing, unreadable or broken file gives the
@@ -424,6 +446,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn config_folder_uses_xdg_then_home() {
         let xdg = Path::new("/tmp/xdg");
@@ -442,6 +465,27 @@ mod tests {
             Some(home.join(".config"))
         );
         assert_eq!(config_root_from(None, None), None);
+    }
+
+    #[test]
+    fn config_folder_uses_appdata_then_userprofile() {
+        let temp = std::env::temp_dir();
+        let appdata = temp.join("simp-appdata-roaming");
+        let home = temp.join("simp-home");
+        assert_eq!(
+            config_root_from_windows(Some(&appdata), Some(&home)),
+            Some(appdata.clone())
+        );
+        assert_eq!(
+            config_root_from_windows(Some(Path::new("relative")), Some(&home)),
+            Some(home.join("AppData").join("Roaming")),
+            "a relative APPDATA is ignored"
+        );
+        assert_eq!(
+            config_root_from_windows(None, Some(&home)),
+            Some(home.join("AppData").join("Roaming"))
+        );
+        assert_eq!(config_root_from_windows(None, None), None);
     }
 
     #[test]

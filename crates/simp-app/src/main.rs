@@ -1158,6 +1158,15 @@ fn main() -> eframe::Result<()> {
             }
         }
     }
+    // Wine reports a lost device on its DX12 path for the editor window, so
+    // pick Vulkan there unless the user set a backend.
+    #[cfg(windows)]
+    if std::env::var_os("WGPU_BACKEND").is_none() && running_under_wine() {
+        // SAFETY: this runs at startup before any other thread exists.
+        unsafe {
+            std::env::set_var("WGPU_BACKEND", "vulkan");
+        }
+    }
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
         viewport: egui::ViewportBuilder::default()
@@ -9051,6 +9060,23 @@ fn process_memory() -> Option<(u64, u64)> {
 #[cfg(all(not(target_os = "linux"), not(target_arch = "wasm32")))]
 fn process_memory() -> Option<(u64, u64)> {
     None
+}
+
+/// True under Wine, which exports `wine_get_version` from its `ntdll`.
+#[cfg(windows)]
+fn running_under_wine() -> bool {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetModuleHandleA(name: *const u8) -> *mut std::ffi::c_void;
+        fn GetProcAddress(module: *mut std::ffi::c_void, name: *const u8) -> *mut std::ffi::c_void;
+    }
+    const NTDLL: &[u8] = b"ntdll.dll\0";
+    const WINE_GET_VERSION: &[u8] = b"wine_get_version\0";
+    // SAFETY: both names are NUL-terminated and live for the calls.
+    unsafe {
+        let module = GetModuleHandleA(NTDLL.as_ptr());
+        !module.is_null() && !GetProcAddress(module, WINE_GET_VERSION.as_ptr()).is_null()
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]

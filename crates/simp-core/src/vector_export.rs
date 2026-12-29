@@ -325,10 +325,20 @@ pub fn write_folder(path: &Path, mesh: &Mesh, paint: &Paint) -> Result<Vec<Strin
         let _ = std::fs::remove_dir_all(&staging);
         return Err(error);
     }
-    // Rename over an existing empty folder in one atomic step; a failed
-    // rename leaves the old empty folder and removes only the staging folder.
+    // On Unix, rename replaces an existing empty folder in one atomic step.
+    // Windows cannot rename a folder over an existing folder, so remove the
+    // empty target first and recreate it if the rename fails.
+    #[cfg(windows)]
+    if existed && let Err(error) = std::fs::remove_dir(path) {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(format!("cannot write {}: {error}", path.display()));
+    }
     if let Err(error) = std::fs::rename(&staging, path) {
         let _ = std::fs::remove_dir_all(&staging);
+        #[cfg(windows)]
+        if existed {
+            let _ = std::fs::create_dir(path);
+        }
         return Err(format!("cannot write {}: {error}", path.display()));
     }
     Ok(files)

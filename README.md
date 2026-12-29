@@ -39,10 +39,12 @@ GUI, the command line, JSON scripts and AI agents use the same code path.
 
 ## Status
 
-SIMP is version 0.1.0 and a work in progress. Linux is the only desktop
-platform. Rigging, weights, pose and timeline editing work, but GLB skin and
-animation clip export is not built yet. `PLAN.md` holds the design and the
-status log. `BACKLOG.md` lists deferred scope.
+SIMP is version 0.1.0 and a work in progress. Linux is the main desktop
+platform. A Windows x86_64 EXE also builds from Linux and was tested under
+Wine; it has not been tested on physical Windows hardware yet. Rigging,
+weights, pose and timeline editing work, but GLB skin and animation clip
+export is not built yet. `PLAN.md` holds the design and the status log.
+`BACKLOG.md` lists deferred scope.
 
 ## Build and run
 
@@ -64,6 +66,34 @@ cargo test --workspace -- --test-threads=1
 ```
 
 Some viewport tests use the GPU. They pass reliably one at a time.
+
+### Windows EXE
+
+Build the portable x86_64 Windows EXE from x86_64 Linux:
+
+```sh
+./packaging/build-windows.sh
+```
+
+The script writes `dist/SIMP-0.1.0-windows-x86_64.exe` (self-contained with
+the static MSVC CRT, so it needs no Visual C++ Redistributable), its `.sha256`
+checksum and `dist/README-windows.md`. It needs the Rust MSVC target,
+`cargo-xwin` and the LLVM Clang tools (`clang`, `lld-link`, `llvm-lib` and
+`llvm-rc`); the script installs the target and `cargo-xwin` when they are
+missing.
+
+Run it from Windows Command Prompt or PowerShell:
+
+```powershell
+.\SIMP-0.1.0-windows-x86_64.exe --open model.simp
+.\SIMP-0.1.0-windows-x86_64.exe shot model.simp --out shot.png
+```
+
+The EXE was tested under Wine 8 (Lutris Wine-GE) with Xvfb and Mesa lavapipe,
+not on physical Windows hardware. Under Wine, the EXE selects the Vulkan
+backend automatically; `shot` and the window need an X display (Xvfb is
+enough). On Windows it uses DX12. See `packaging/README-windows.md` for
+details, CLI examples and MCP notes.
 
 ### AppImage
 
@@ -114,6 +144,7 @@ simp mcp
 | `BACKLOG.md` | Ideas that are not in v1, with reasons and costs. |
 | `docs/ai/` | Generated manual, tool schemas, checks and recipes. |
 | `packaging/README.md` | AppImage build, run and MCP notes. |
+| `packaging/README-windows.md` | Windows EXE build, run and Wine test notes. |
 | `packaging/README-web.md` | Browser demo build, differences, deploy and smoke test. |
 | `plugins/simp/README.md` | Agent plugin install for Claude Code, Codex, Cursor and Grok Build. |
 | `AGENTS.md` | Working guide for agents: rules, checks and the live GUI recipe. |

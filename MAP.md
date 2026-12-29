@@ -42,6 +42,7 @@ cargo test --workspace --offline
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --offline
 cargo build -p simp-app --offline
 ./packaging/build-appimage.sh
+./packaging/build-windows.sh
 ```
 
 `.github/workflows/checks.yml` ("Workspace checks") runs fmt, clippy
@@ -52,16 +53,35 @@ cargo build -p simp-app --offline
 Last verified: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets
 --offline -- -D warnings`, `RUSTDOCFLAGS="-D warnings" cargo doc --workspace
 --no-deps --offline` and `cargo test --workspace --offline --
---test-threads=1` (909 passed, 0 failed, 2 ignored) passed on 2026-12-29 after
-fixing five `simp-core` clippy lints for Rust 1.100 (PLAN §48). The workspace
-tests also pass on 2026-12-29 with `DISPLAY` and `WAYLAND_DISPLAY` unset on
-Mesa lavapipe (`lvp_icd.json`): 909 passed, 0 failed, 2 ignored, no GPU-test
-skips. The first GitHub Actions run (`52571032558`, push `9bd570a`) passed on
-2026-12-29 with the same test totals (909 passed, 0 failed, 2 ignored). GitHub CLI
+--test-threads=1` (910 passed, 0 failed, 2 ignored) passed on 2026-12-29 after
+the Windows EXE audit fixes (PLAN §48 and §50); the extra test is the Windows
+settings-folder rule, which now runs on Linux too. An earlier 2026-12-29 run
+after the five `simp-core` clippy lints passed 909, as did the same workspace
+tests with `DISPLAY` and `WAYLAND_DISPLAY` unset on Mesa lavapipe
+(`lvp_icd.json`; 909 passed, 0 failed, 2 ignored, no GPU-test skips) and the
+first GitHub Actions run (`52571032558`, push `9bd570a`). GitHub CLI
 2.108.0 is installed at `~/.local/bin/gh`, signed in as `pyrestriker` with the
 `gh auth git-credential` helper; the public remote is
-`https://github.com/pyrestriker/simp` (`main` tracks `origin/main`). Earlier on
-2026-12-26, after fixing Vector opaque compositing seams found by a live GUI
+`https://github.com/pyrestriker/simp` (`main` tracks `origin/main`). Windows
+x86_64 EXE built on 2026-12-29 with `cargo-xwin` 0.25.0, Rust 1.100.1 MSVC
+target, LLVM 19 and `./packaging/build-windows.sh`; static MSVC CRT
+(`-C target-feature=+crt-static`), 21 MB `dist/SIMP-0.1.0-windows-x86_64.exe`,
+sha256 `924c1c5f2f453c2e363f52580448e66ac3103a5ecada996c94ca12eb52db4b2f`.
+`llvm-readobj --coff-imports` shows only Windows system DLLs (no
+`MSVCP140.dll`/`VCRUNTIME140.dll`). Tested under the Lutris Wine-GE 8-26 runner
+(wine-8.0 staging) with a private prefix, Xvfb `:97` and Mesa lavapipe: CLI
+commands (including Command Prompt JSON quoting and `echo ... | simp.exe mcp`
+via `cmd /c`), file overwrite, checks (`model.simp` and tracked `tree.simp`),
+headless `shot` (both 1280x800, viewed), PNG/APNG overwrite and frame folders
+(new and existing empty), Vector UV export into an existing empty folder,
+`mcp`, and the GUI (`--frames 8 --shot --ui-shot`, 12 frames at 30/32 fps,
+`wgpu Vulkan`, screenshots viewed). `main.rs::running_under_wine`
+(`wine_get_version` in `ntdll.dll`) sets `WGPU_BACKEND=vulkan` for GUI startup
+when unset; the final build's GUI passed with no backend override. Wine's
+Vulkan driver needs an X display (also for headless `shot`). The Windows
+settings-folder test runs on Linux too. Not tested on physical Windows
+hardware.
+Earlier on 2026-12-26, after fixing Vector opaque compositing seams found by a live GUI
 check of generator stripes and spots in Pixel and Vector modes: opaque solid
 layers resolve the topmost shape per 4×4 subsample and shape coverage is
 normalised to the 4×4 subsamples inside the UV chart, so shared face edges and
@@ -608,8 +628,9 @@ Scrub `sync-plugin.sh --check` and `plugin_package` (3 each) passed.
 | `crates/simp-app/src/image_file.rs` | Shared PNG/JPEG decoding (`decode_image`) via the direct `image` crate (png + jpeg features) with EXIF orientation applied; used by reference sheets and picker thumbnails/previews. |
 | `crates/simp-app/src/picker.rs` | Modal Open/Save As/Import/Reference Image/Export GLB/OBJ/card file picker (`Purpose::{Open,SaveAs,ImportGlb,ReferenceImage,ExportGlb,ExportObj,ExportCard,ExportVectorUvs}`; `ReferenceImage` title `Choose reference image`, action `Use image`, extensions `png`/`jpg`/`jpeg`; export purposes have their own titles and default names, card and Vector UVs exports pick a folder). Icon grid view (folders, `.simp`/`.glb` page icons, real image thumbnails decoded lazily for visible tiles at most 4/frame), Up/Home/Refresh/New folder path bar, inline New folder prompt, type-to-search field and type-anywhere filtering, arrow-key grid navigation (4 columns, measured from the painted row) with focused/scroll selected tile and Enter activation, Up/Down from the Search field hand the selection to the filtered grid, remembered start folder argument, right preview pane (large image + dimensions/size/path, folder or model details, broken-image message, placeholder), single-click select/preview (folder clears a tile-filled name), double-click open folder or confirm file, keyboard Tab/Enter/Space tile activation with selected state and focus outline, typed name field; plain-language hover hints on buttons, tiles, path label, search and text fields. |
 | `crates/simp-app/src/reference.rs` | Turnaround reference sheets: `ReferenceSheets`, `SheetSlot::{Front,Side,Back}`, `reference_alpha`, `CropRect` (validated normalized left/top/right/bottom with `FULL` and `pixel_bounds`), `SheetSource` (`decode` via `image_file::decode_image` for PNG/JPEG with EXIF orientation, `preview_texture`, cropped pixel extraction), `ReferenceSheets::load_source` (each slot keeps its own cropped pixels/texture/size, so one source can fill several views), per-slot plane/corners/aspect geometry, camera-facing cull, floor y = 0, egui textured mesh draw; unit tests. |
-| `crates/simp-app/src/settings.rs` | Saved settings JSON and XDG path rules: `Settings` (Clone, not Copy: `selection_icons_only`, `reference_transparency`, `vector_base_shader`, `shortcuts`, `last_folder: Option<PathBuf>`), `DEFAULT_REFERENCE_TRANSPARENCY` (50), `ShortcutAction` (26 rebindable tools across Model/Sculpt/Paint/Hair; Delete is fixed Del), `ShortcutMode`, `SHORTCUT_KEYS` (24 letters, no F/N), `set_shortcut` (unique key per mode, clears the other tool), `load_settings`/`store_settings(&Path, &Settings)` (writes `{"version":2,"selection_icons_only":bool,"reference_transparency":0..100,"vector_base_shader":bool,"shortcuts":{id:"G"|null},"last_folder":"/path"|null}`; legacy version-1 files keep custom keys and old-default clears, receive the new Model defaults, and ignore `model.delete`; transparency clamped and last_folder validated), tests. Defaults: `vector_base_shader` false; Model Select A, Move G, Size S, Rotate R, Draw D, Slice X, Push/Pull P, Extrude E, Inset I, Bevel B, Loop cut L, Cloth C, Hair H; all others None. |
+| `crates/simp-app/src/settings.rs` | Saved settings JSON and config path rules (XDG on Linux, `%APPDATA%` else `%USERPROFILE%\AppData\Roaming` on Windows): `Settings` (Clone, not Copy: `selection_icons_only`, `reference_transparency`, `vector_base_shader`, `shortcuts`, `last_folder: Option<PathBuf>`), `DEFAULT_REFERENCE_TRANSPARENCY` (50), `ShortcutAction` (26 rebindable tools across Model/Sculpt/Paint/Hair; Delete is fixed Del), `ShortcutMode`, `SHORTCUT_KEYS` (24 letters, no F/N), `set_shortcut` (unique key per mode, clears the other tool), `load_settings`/`store_settings(&Path, &Settings)` (writes `{"version":2,"selection_icons_only":bool,"reference_transparency":0..100,"vector_base_shader":bool,"shortcuts":{id:"G"|null},"last_folder":"/path"|null}`; legacy version-1 files keep custom keys and old-default clears, receive the new Model defaults, and ignore `model.delete`; transparency clamped and last_folder validated), tests. Defaults: `vector_base_shader` false; Model Select A, Move G, Size S, Rotate R, Draw D, Slice X, Push/Pull P, Extrude E, Inset I, Bevel B, Loop cut L, Cloth C, Hair H; all others None. |
 | `packaging/build-appimage.sh`, `packaging/simp.desktop`, `packaging/simp-{128,256,512}.png`, `packaging/README.md`, `packaging/check-ubuntu2204.sh` | x86_64 AppImage build script, desktop entry, app icons, run note and Ubuntu 22.04 GUI check script; output is `dist/SIMP-0.1.0-x86_64.AppImage` with `.sha256` and `README.md`. |
+| `packaging/build-windows.sh`, `packaging/README-windows.md` | x86_64 Windows cross-build script (`cargo-xwin`, MSVC target, static CRT, LLVM clang-cl wrapper, checks tools then installs missing target/cargo-xwin) and Windows run/Wine note; output is `dist/SIMP-0.1.0-windows-x86_64.exe` (no VC++ runtime DLLs) with `.sha256` and copied `README-windows.md`. |
 | `freebuff-site.json`, `freebuff-site-id.txt`, `packaging/web-worker.js`, `web/favicon.ico`, `web/_headers`, `packaging/check-web-deploy.py`, `packaging/test_check_web_deploy.py`, `packaging/check-web-live.py`, `packaging/test_check_web_live.py` | Freebuff Sites manifest and saved site ID (SIMP Browser Demo) for `dist/web/`, static-asset worker (`env.ASSETS.fetch`), no-cache/security headers, deployment checker for strict manifest fields, worker, headers and public asset limits, plus six focused checker tests; live Preview checker for every served file in `dist/web` (HTML ignoring Cloudflare's injected analytics script), WASM MIME/size/SHA-256 and `_headers`, plus eight tests. Preview is published at `https://simp-browser-demo-qc2cik-preview.freebuff.site`; Production is unpublished. |
 | `crates/simp-app/tests/hair_render.rs` | Headless GPU tests: Draw/Grow ribbons, undo, save/load redraw, whole-object move redraw, and max hair rebuild/draw check (1024 guides × 8 segments, 16,384 tris, 1280×749, mean ≤ 16.67 ms/frame). |
 | `crates/simp-mcp/src/main.rs` | `simp-mcp` binary: runs `simp_mcp::serve` on stdin/stdout (same legacy server as `simp mcp`). |

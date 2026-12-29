@@ -143,8 +143,8 @@ supported for legacy clients.
 
 | Item | Cost | Why it waits |
 | --- | --- | --- |
-| Windows and macOS builds | 3 d | Linux first. |
-| Windows and macOS CI | 2 d | Follows the builds. |
+| Windows and macOS builds | 3 d | A Windows x86_64 EXE builds from Linux and is tested under Wine (2026-12-29, PLAN §50); physical Windows testing, installers, code signing and macOS wait. |
+| Windows and macOS CI | 2 d | Follows the builds; the Windows EXE is currently built locally with `packaging/build-windows.sh`. |
 | Flatpak | 1 d | `.deb` and AppImage cover Debian and most distros. |
 | Plugin API or scripting language | 8 d+ | JSON commands are the extension point for v1. The SIMP agent plugin ships in `plugins/simp/`, but there is no third-party plugin API or scripting language. |
 | Cloud sync, collaboration | — | Not a product goal. |

@@ -319,9 +319,13 @@ impl Picker {
     }
 
     fn home(&mut self) {
-        let home = std::env::var_os("HOME")
-            .or_else(|| std::env::var_os("USERPROFILE"))
-            .map(PathBuf::from);
+        // Windows uses USERPROFILE; Wine also sets HOME to a Unix path.
+        let home = if cfg!(windows) {
+            std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))
+        } else {
+            std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))
+        }
+        .map(PathBuf::from);
         match home {
             Some(home) if home.is_dir() => self.open_dir(home),
             _ => self.error = Some("home folder not found".to_string()),
