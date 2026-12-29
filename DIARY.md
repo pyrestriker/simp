@@ -4736,5 +4736,7 @@ Follow-up pass after the audit of the same fix:
 - Checks: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets
   --offline -- -D warnings`, `cargo test --workspace --offline --
   --test-threads=1` (909 passed, 0 failed), and `RUSTDOCFLAGS="-D warnings"
-  cargo doc --workspace --no-deps --offline` pass. `MAP.md` unchanged
-  (private helpers only); `PLAN.md` §47 updated and §48 added.
+  cargo doc --workspace --no-deps --offline` pass. `MAP.md` updated with the
+  2026-12-29 verified checks (909 tests, 2 ignored) and the gh CLI/remote
+  state; `PLAN.md` §47 updated and §48 added. Audit follow-up fixed the stale
+  MAP "Last verified" line and the §48 allow wording; docs-only follow-up.

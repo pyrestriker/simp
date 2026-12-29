@@ -3931,11 +3931,13 @@ current status.
   `too_many_arguments` in `paint/mod.rs` (new private `VectorPixelContext`
   carries channel, resolution, default colour, opaque-layer flags, tile lists
   and grid width for `vector_pixel`, `vector_texel_rgb` and their callers; the
-  old `#[allow(clippy::too_many_arguments)]` was removed), and two
+  `#[allow(clippy::too_many_arguments)]` on `vector_texel_rgb` was removed),
+  and two
   `needless_range_loop` lints in `smooth/normals.rs` (`face_areas` and
   `face_normals` now iterate with `enumerate`). No behaviour change.
 - Checks: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets
   --offline -- -D warnings`, `cargo test --workspace --offline --
   --test-threads=1` (909 passed, 0 failed) and `RUSTDOCFLAGS="-D warnings"
-  cargo doc --workspace --no-deps --offline` all pass. `MAP.md` unchanged
-  (private helpers only); `DIARY.md` updated.
+  cargo doc --workspace --no-deps --offline` all pass. `MAP.md` updated with
+  the 2026-12-29 verified checks and the gh CLI/remote state; `DIARY.md`
+  updated.
