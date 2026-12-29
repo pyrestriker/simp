@@ -4740,3 +4740,20 @@ Follow-up pass after the audit of the same fix:
   2026-12-29 verified checks (909 tests, 2 ignored) and the gh CLI/remote
   state; `PLAN.md` §47 updated and §48 added. Audit follow-up fixed the stale
   MAP "Last verified" line and the §48 allow wording; docs-only follow-up.
+
+## 2026-12-29 — GitHub Actions workspace checks
+
+- Added `.github/workflows/checks.yml` ("Workspace checks"): on `push` and
+  `pull_request` to `main`, one `ubuntu-24.04` job with read-only `contents`
+  permission and a 45-minute timeout installs `libvulkan1` and
+  `mesa-vulkan-drivers` (lavapipe), installs Rust 1.100.1 with rustfmt and
+  clippy, caches Cargo and build output with `Swatinem/rust-cache@v2`, and
+  runs `cargo fmt --all --check`, `cargo clippy --workspace --all-targets
+  --locked -- -D warnings`, `cargo test --workspace --locked --
+  --test-threads=1` and `RUSTDOCFLAGS="-D warnings" cargo doc --workspace
+  --no-deps --locked`. Updated `AGENTS.md`, `MAP.md` and `PLAN.md` (§49).
+- Local check before the push: the workspace tests pass with `DISPLAY` and
+  `WAYLAND_DISPLAY` unset on Mesa lavapipe (`VK_ICD_FILENAMES` and
+  `VK_DRIVER_FILES` set to `/usr/share/vulkan/icd.d/lvp_icd.json`,
+  `WGPU_BACKEND=vulkan`): 909 passed, 0 failed, 2 ignored, no skipped GPU
+  tests.

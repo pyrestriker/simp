@@ -3941,3 +3941,19 @@ current status.
   cargo doc --workspace --no-deps --offline` all pass. `MAP.md` updated with
   the 2026-12-29 verified checks and the gh CLI/remote state; `DIARY.md`
   updated.
+
+## 49. GitHub Actions workspace checks (2026-12-29)
+
+- Added `.github/workflows/checks.yml` ("Workspace checks"). On pushes and pull
+  requests to `main`, one `ubuntu-24.04` job with read-only `contents`
+  permission and a 45-minute timeout installs `libvulkan1` and
+  `mesa-vulkan-drivers` (lavapipe), installs Rust 1.100.1 with rustfmt and
+  clippy, caches Cargo and build output with `Swatinem/rust-cache@v2`, and
+  runs `cargo fmt --all --check`, `cargo clippy --workspace --all-targets
+  --locked -- -D warnings`, `cargo test --workspace --locked --
+  --test-threads=1` and `RUSTDOCFLAGS="-D warnings" cargo doc --workspace
+  --no-deps --locked`. CI uses `--locked` and does not pass `--offline`, so a
+  fresh runner can fetch crates.
+- Local runner simulation on 2026-12-29: the workspace tests pass with
+  `DISPLAY` and `WAYLAND_DISPLAY` unset on Mesa lavapipe (`lvp_icd.json`):
+  909 passed, 0 failed, 2 ignored, no GPU-test skips.

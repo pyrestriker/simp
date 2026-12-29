@@ -53,6 +53,10 @@ cargo test --workspace --offline
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --offline
 ```
 
+CI runs the same checks in `.github/workflows/checks.yml` on pushes and pull
+requests to `main`, with Rust 1.100.1, `--locked` instead of `--offline`, and
+Mesa lavapipe (`mesa-vulkan-drivers`) so the GPU tests run headless.
+
 Build or run with `cargo build -p simp-app --offline` and `./target/debug/simp`.
 Check a saved document with `./target/debug/simp check file.simp --json`.
 Render a saved document headlessly with `./target/debug/simp shot file.simp

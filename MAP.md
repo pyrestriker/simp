@@ -44,11 +44,19 @@ cargo build -p simp-app --offline
 ./packaging/build-appimage.sh
 ```
 
+`.github/workflows/checks.yml` ("Workspace checks") runs fmt, clippy
+(`-D warnings`), workspace tests and rustdoc on pushes and pull requests to
+`main` on `ubuntu-24.04` with Rust 1.100.1, `--locked`, and Mesa lavapipe
+(`mesa-vulkan-drivers`) so the GPU tests run headless.
+
 Last verified: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets
 --offline -- -D warnings`, `RUSTDOCFLAGS="-D warnings" cargo doc --workspace
 --no-deps --offline` and `cargo test --workspace --offline --
 --test-threads=1` (909 passed, 0 failed, 2 ignored) passed on 2026-12-29 after
-fixing five `simp-core` clippy lints for Rust 1.100 (PLAN §48). GitHub CLI
+fixing five `simp-core` clippy lints for Rust 1.100 (PLAN §48). The workspace
+tests also pass on 2026-12-29 with `DISPLAY` and `WAYLAND_DISPLAY` unset on
+Mesa lavapipe (`lvp_icd.json`): 909 passed, 0 failed, 2 ignored, no GPU-test
+skips. GitHub CLI
 2.108.0 is installed at `~/.local/bin/gh`, signed in as `pyrestriker` with the
 `gh auth git-credential` helper; the public remote is
 `https://github.com/pyrestriker/simp` (`main` tracks `origin/main`). Earlier on
