@@ -4828,3 +4828,22 @@ Follow-up pass after the audit of the same fix:
   Xvfb start command. Final Linux checks: fmt, clippy, tests (910 passed, 0
   failed, 2 ignored) and rustdoc pass; `cargo xwin check --workspace
   --all-targets --locked --offline --target x86_64-pc-windows-msvc` passes.
+- 2026-12-29: Added Settings About links to GitHub and Freebuff for all
+  versions. The About row is `Ko-fi · GitHub · Made with Freebuff`; `GitHub`
+  opens `https://github.com/pyrestriker/simp` and `Made with Freebuff` opens
+  the Freebuff referral URL, both in a new tab. Enabled the eframe `links`
+  feature in `Cargo.toml` (adds `webbrowser` 1.2.9, `url`/`icu_*` crates to
+  `Cargo.lock`); without it native clicks only logged that links were not
+  enabled. `the_about_links_open_their_pages` replaces the Ko-fi-only test.
+  Rebuilt all three versions: AppImage sha256
+  `d54c58f9bf25e49d9121db4f30530d36c99faf01b5535692e11c3d7fc3477e8c` (clicked
+  GitHub and Made with Freebuff on Xvfb `:96` with a `BROWSER` stub; exact
+  URLs logged; screenshot viewed), web `dist/web/` (browser check clicked both
+  links; `window.open` got exact URLs with `_blank`; screenshot viewed), and
+  Windows EXE sha256
+  `6616e531edce9761da249439af7f192f9467ad62ab8cca8ec2ededd4d53865d5`
+  (22 MB, static CRT, only Windows system DLLs incl. `shlwapi.dll`; under
+  Wine the Settings screenshot was viewed and clicking both links passed the
+  exact URLs to a registry URL-handler stub). Updated `docs.rs` and
+  regenerated `docs/ai/MANUAL.md` and `plugins/simp`; updated `AGENTS.md`,
+  `MAP.md` and `PLAN.md` (§51). Live web Preview not redeployed; no push.

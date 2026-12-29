@@ -830,8 +830,16 @@ See `MAP.md` for the latest verified test count and state.
   rebindable tools grouped by mode (`ShortcutMode::ALL`: Model tools, Sculpt
   brushes, Paint tools, Hair tools), a fixed `Delete` → `Del` row and an About
   section (`Online name:
-  AcMcCrank`, clickable `Ko-fi: https://ko-fi.com/acemccrank`, `Engine: SIMP
-  <version> (Rust, wgpu, egui)`, `Simple Integrated Modeling Program`). Each
+  AcMcCrank`; one row `Ko-fi · GitHub · Made with Freebuff` of clickable
+  `egui::Hyperlink`s that open in a new tab: `https://ko-fi.com/acemccrank`,
+  `https://github.com/pyrestriker/simp` and
+  `https://freebuff.com/?ref=ref-40f97a48-53f5-4273-af33-de0a243865ab&via=rewards_link`
+  (`ABOUT_LINKS` holds each label, URL and hint);
+  `Engine: SIMP <version> (Rust, wgpu, egui)`, `Simple Integrated Modeling
+  Program`). The workspace `eframe` features include `links`; without it
+  native clicks only log that links are not enabled. Native builds open URLs
+  through `webbrowser`; the web build calls `window.open(url, "_blank")`.
+  Each
   picker popup shows `None` and a compact 6×4 grid of all 24 assignable keys, so
   no key needs scroll-hunting. Every picker and menu choice uses
   `hover_hint`/`menu_hint`. The modal closes on Close, Escape or a backdrop
@@ -845,7 +853,8 @@ See `MAP.md` for the latest verified test count and state.
   24 keys visible in the picker grid, rebinding via the picker, legacy settings
   migration, persistence, per-mode shortcuts, one-shot Extrude, new defaults
   and physical Delete, conflict clearing via the
-  picker, failed-save rollback, Ko-fi `OpenUrl`, backdrop-click close, hotkeys
+  picker, failed-save rollback, Ko-fi/GitHub/Made with Freebuff `OpenUrl` with
+  `open.new_tab` against literal URLs, backdrop-click close, hotkeys
   off while open, Sculpt/Paint/Hair rail labels and hints, Model rail and
   Cloth/Hair tool label fit with shortcuts, the Draw hint when its shortcut is
   cleared, 720×480 modal fit

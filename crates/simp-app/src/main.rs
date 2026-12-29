@@ -121,6 +121,39 @@ const BROWSER_INITIAL_STATUS: &str =
 const AUTHOR_NAME: &str = "AcMcCrank";
 /// Ko-fi link shown in the settings About section.
 const KOFI_URL: &str = "https://ko-fi.com/acemccrank";
+/// GitHub repository link shown in the settings About section.
+const GITHUB_URL: &str = "https://github.com/pyrestriker/simp";
+/// Freebuff link shown in the settings About section.
+const FREEBUFF_URL: &str =
+    "https://freebuff.com/?ref=ref-40f97a48-53f5-4273-af33-de0a243865ab&via=rewards_link";
+/// Label of the Freebuff link shown in the settings About section.
+const FREEBUFF_LABEL: &str = "Made with Freebuff";
+
+/// One link in the settings About row.
+struct AboutLink {
+    label: &'static str,
+    url: &'static str,
+    hint: &'static str,
+}
+
+/// Links shown in the settings About section, in display order.
+const ABOUT_LINKS: [AboutLink; 3] = [
+    AboutLink {
+        label: "Ko-fi",
+        url: KOFI_URL,
+        hint: "Open the Ko-fi page for AcMcCrank in your browser.",
+    },
+    AboutLink {
+        label: "GitHub",
+        url: GITHUB_URL,
+        hint: "Open the SIMP GitHub repository in your browser.",
+    },
+    AboutLink {
+        label: FREEBUFF_LABEL,
+        url: FREEBUFF_URL,
+        hint: "Open Freebuff in your browser.",
+    },
+];
 
 /// The core brush for a shelf index.
 fn sculpt_brush(index: usize) -> SculptBrush {
@@ -8413,11 +8446,21 @@ impl App {
             ui.separator();
             ui.heading("About");
             ui.label(format!("Online name: {AUTHOR_NAME}"));
-            let link = hover_hint(
-                ui.hyperlink_to(format!("Ko-fi: {KOFI_URL}"), KOFI_URL),
-                "Open the Ko-fi page for AcMcCrank in your browser.",
-            );
-            hits.push(("Ko-fi", link.rect));
+            ui.horizontal_wrapped(|ui| {
+                for (index, link) in ABOUT_LINKS.iter().enumerate() {
+                    if index > 0 {
+                        ui.label("·");
+                    }
+                    let response = hover_hint(
+                        ui.add(
+                            egui::Hyperlink::from_label_and_url(link.label, link.url)
+                                .open_in_new_tab(true),
+                        ),
+                        link.hint,
+                    );
+                    hits.push((link.label, response.rect));
+                }
+            });
             ui.label(format!(
                 "Engine: SIMP {} (Rust, wgpu, egui)",
                 env!("CARGO_PKG_VERSION")
@@ -13279,7 +13322,9 @@ mod interaction_tests {
             "Tool shortcut keys",
             "About",
             "Online name: AcMcCrank",
-            "Ko-fi: https://ko-fi.com/acemccrank",
+            "Ko-fi",
+            "GitHub",
+            "Made with Freebuff",
             engine.as_str(),
             "Simple Integrated Modeling Program",
         ] {
@@ -13531,6 +13576,8 @@ mod interaction_tests {
         for label in [
             "Close settings",
             "Ko-fi",
+            "GitHub",
+            "Made with Freebuff",
             "Reference transparency",
             "Vector Base shader",
         ] {
@@ -13585,6 +13632,26 @@ mod interaction_tests {
             link_hint.iter().any(|text| text.contains("Ko-fi page")),
             "no Ko-fi link hint: {link_hint:?}"
         );
+        for (label, expected) in [
+            ("GitHub", "SIMP GitHub repository"),
+            (FREEBUFF_LABEL, "Open Freebuff"),
+        ] {
+            let link = window
+                .app
+                .hits
+                .iter()
+                .find(|(name, _)| *name == label)
+                .unwrap_or_else(|| panic!("no {label} link"))
+                .1
+                .center();
+            window.time += 1.0;
+            window.frame(Vec::new());
+            let hint = hover_texts(&mut window, link);
+            assert!(
+                hint.iter().any(|text| text.contains(expected)),
+                "no {label} link hint: {hint:?}"
+            );
+        }
         assert!(
             close_hint
                 .iter()
@@ -13810,7 +13877,7 @@ mod interaction_tests {
     }
 
     #[test]
-    fn the_kofi_link_opens_the_author_page() {
+    fn the_about_links_open_their_pages() {
         let mut window = Window::with_cube();
         let settings = window
             .app
@@ -13822,22 +13889,31 @@ mod interaction_tests {
             .center();
         window.click(settings);
         window.frame(Vec::new());
-        let link = window
-            .app
-            .hits
-            .iter()
-            .find(|(name, _)| *name == "Ko-fi")
-            .expect("the Ko-fi link")
-            .1
-            .center();
-        window.click(link);
-        assert!(
-            window.commands.iter().any(|command| matches!(
-                command,
-                egui::OutputCommand::OpenUrl(open) if open.url == KOFI_URL
-            )),
-            "the Ko-fi link opens {KOFI_URL}"
-        );
+        for (hit, url) in [
+            ("Ko-fi", "https://ko-fi.com/acemccrank"),
+            ("GitHub", "https://github.com/pyrestriker/simp"),
+            (
+                "Made with Freebuff",
+                "https://freebuff.com/?ref=ref-40f97a48-53f5-4273-af33-de0a243865ab&via=rewards_link",
+            ),
+        ] {
+            let link = window
+                .app
+                .hits
+                .iter()
+                .find(|(name, _)| *name == hit)
+                .unwrap_or_else(|| panic!("the {hit} link"))
+                .1
+                .center();
+            window.click(link);
+            assert!(
+                window.commands.iter().any(|command| matches!(
+                    command,
+                    egui::OutputCommand::OpenUrl(open) if open.url == url && open.new_tab
+                )),
+                "the {hit} link opens {url} in a new tab"
+            );
+        }
     }
 
     #[test]

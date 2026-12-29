@@ -23,6 +23,7 @@ eframe = { version = "0.38", default-features = false, features = [
     "wayland",
     "x11",
     "default_fonts",
+    "links",
 ] }
 egui-wgpu = "0.38"
 bytemuck = { version = "1", features = ["derive"] }

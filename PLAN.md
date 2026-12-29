@@ -4039,3 +4039,44 @@ current status.
   the audit fixes: fmt, clippy, 910 passed/0 failed/2 ignored, rustdoc and
   `cargo xwin check --workspace --all-targets --locked --offline --target
   x86_64-pc-windows-msvc` all pass.
+
+## §51 Settings About links for Linux, Windows and web
+
+- The Settings About section now has one row `Ko-fi · GitHub · Made with
+  Freebuff`. `GitHub` opens `https://github.com/pyrestriker/simp` and
+  `Made with Freebuff` opens
+  `https://freebuff.com/?ref=ref-40f97a48-53f5-4273-af33-de0a243865ab&via=rewards_link`;
+  `Ko-fi` stays `https://ko-fi.com/acemccrank`. Each link is an
+  `egui::Hyperlink::from_label_and_url(...).open_in_new_tab(true)` with a
+  `hover_hint`; the row keeps the 720×480 modal fit. Constants live in
+  `crates/simp-app/src/main.rs`: `GITHUB_URL`, `FREEBUFF_URL`,
+  `FREEBUFF_LABEL` and the `ABOUT_LINKS` label/URL/hint table.
+- `Cargo.toml` enables the eframe `links` feature. Without it native clicks
+  only log `Cannot open url - feature "links" not enabled`. `Cargo.lock` adds
+  `webbrowser` 1.2.9 plus `url`/`icu_*` crates. Native clicks use
+  `webbrowser`; the web build calls `window.open(url, "_blank")` because the
+  links open in a new tab.
+- Tests: `the_about_links_open_their_pages` replaces the Ko-fi-only test and
+  checks the labels `Ko-fi`, `GitHub` and `Made with Freebuff`, their exact
+  URLs as literals, hints and `open.new_tab` true; the About text and
+  720×480 fit tests cover the row.
+- Rebuilt and checked all three versions:
+  - Linux AppImage `dist/SIMP-0.1.0-x86_64.AppImage` (sha256
+    `d54c58f9bf25e49d9121db4f30530d36c99faf01b5535692e11c3d7fc3477e8c`):
+    GUI on private Xvfb `:96` with a `BROWSER` stub; the Settings screenshot
+    was viewed and clicking GitHub and Made with Freebuff logged both exact
+    URLs.
+  - Web `dist/web/`: the rebuilt demo was clicked in a browser on a private
+    server; `window.open` got both exact URLs with target `_blank`, and the
+    Settings screenshot was viewed.
+  - Windows EXE `dist/SIMP-0.1.0-windows-x86_64.exe` (22 MB, sha256
+    `6616e531edce9761da249439af7f192f9467ad62ab8cca8ec2ededd4d53865d5`):
+    static MSVC CRT; `llvm-readobj --coff-imports` lists only Windows system
+    DLLs, now including `shlwapi.dll` (no `MSVCP140.dll`/`VCRUNTIME140.dll`
+    or `api-ms-win-crt-*`). Under Wine the Settings screenshot was viewed and
+    clicking GitHub and Made with Freebuff passed both exact URLs to a
+    registry URL-handler stub.
+- The live web Preview was not redeployed and no release was published.
+  Final Linux checks: fmt, clippy, workspace tests (910 passed, 0 failed,
+  2 ignored), rustdoc and `cargo xwin check --workspace --all-targets
+  --locked --offline --target x86_64-pc-windows-msvc` pass.
