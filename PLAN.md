@@ -4103,3 +4103,14 @@ current status.
     files, no `dist/` or `target/`.
 - Release notes list the four files and their full SHA-256 checksums; the
   browser demo is not an asset.
+
+## §53 Windows documentation in README (2026-12-29)
+
+- Expanded the root `README.md` Windows EXE section into full Windows
+  documentation: release download, 64-bit Windows console program note,
+  PowerShell and Command Prompt examples, `%APPDATA%` settings path, checksum
+  check, CLI and stdio MCP examples, `simp.exe` on `PATH` for the agent plugin,
+  the Linux cross-build steps and the Wine test note. The intro and status
+  mention the portable Windows EXE, the Linux build heading is now `Linux
+  desktop app`, and the docs table still points to
+  `packaging/README-windows.md`.

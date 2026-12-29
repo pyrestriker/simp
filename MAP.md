@@ -9,8 +9,10 @@ hard working rules and live GUI recipe; `PLAN.md` holds the design.
 
 ## Read first
 
-- `README.md`: project overview, work modes, build and run steps, CLI and
-  docs table (root entry point for GitHub); `LICENSE`: MIT license
+- `README.md`: project overview, work modes, Linux, Windows EXE, AppImage and
+  browser demo build and run steps, Windows download, run, settings, CLI and
+  MCP notes, CLI and docs table (root entry point for GitHub); `LICENSE`: MIT
+  license
   (Copyright (c) 2026 AcMcCrank). `docs/images/` holds the two tracked README
   showcases (`rocket_snail.jpg`, `cthulhu.jpg`).
 - `shots/` is the local showcase folder (models, renders, recordings) and is
@@ -560,7 +562,7 @@ Scrub `sync-plugin.sh --check` and `plugin_package` (3 each) passed.
 
 | File | What it owns |
 | --- | --- |
-| `README.md`, `LICENSE`, `docs/images/` | Root project README (overview, work modes, build and run for desktop, AppImage and browser demo, CLI and agent tools, docs table, MIT license note), MIT license (Copyright (c) 2026 AcMcCrank), and two README showcase JPEGs copied from shots: `docs/images/rocket_snail.jpg` from `shots/rocket_snail_v4.png` and `docs/images/cthulhu.jpg` from `shots/cthulhu.png`. |
+| `README.md`, `LICENSE`, `docs/images/` | Root project README (overview, work modes, build and run for Linux desktop, Windows EXE, AppImage and browser demo, Windows release download, PowerShell/Command Prompt examples, settings path, checksum check, CLI/MCP, cross-build steps and Wine note, CLI and agent tools, docs table, MIT license note), MIT license (Copyright (c) 2026 AcMcCrank), and two README showcase JPEGs copied from shots: `docs/images/rocket_snail.jpg` from `shots/rocket_snail_v4.png` and `docs/images/cthulhu.jpg` from `shots/cthulhu.png`. |
 | `crates/simp-app/tests/fixtures/tree-grow.simp` | Tracked copy of `shots/tree-grow.simp` (340,027 bytes, sha256 `4af42f442a70dd89faed111552046a5a0da15bf8e5fb8a29a7bb34430f7952ff`) loaded by the two tree-clip timeline tests in `crates/simp-app/src/main.rs` (`animate_tree_clip_starts_at_full_duration_and_drags_dense_hair_keys`, `timeline_zoom_separates_dense_keys_and_keeps_scrub_and_hair_drag`) so a fresh clone passes them; `.gitignore` un-ignores it. |
 | `.gitignore` | Ignores build output (`/target`, tool targets, `/dist`, `/freebuff-sites-build/`, `__pycache__/`), model files and backups (`*.simp`, `*.simp.autosave`, `*.simp.bak`), tool-local state (`/.cloud-attachments/`, `/.freebuff/`) and the local showcase folder `/shots/`; un-ignores `crates/simp-app/tests/fixtures/*.simp`. |
 | `crates/simp-core/src/lib.rs` | Crate modules and re-exports (`Hair`, `HairSettings`, `HairTrack`, `HairKeyframe`, `Guide`, `StrokeOptions`, `StrokeDab`, `StrokeTool`, `Falloff`, `Bone`, `Skeleton`, `SkinWeights`, `Rig`, `Influence`, `MAIN_BONES`, `MarkerTrack`, `TimelineMarker`, `MAX_MARKER_NAME_LEN`, mesh ids/ops). |

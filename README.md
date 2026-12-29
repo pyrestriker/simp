@@ -1,8 +1,9 @@
 # SIMP — Simple Integrated Modeling Program
 
 SIMP is a low-poly 3D modelling, sculpting, painting, rigging and animation
-tool for Linux. It is written in Rust with wgpu and egui, and it runs offline.
-The same editor also builds as a WebAssembly browser demo.
+tool for Linux. It also comes as a portable Windows x86_64 EXE. It is written
+in Rust with wgpu and egui, and it runs offline. The same editor also builds
+as a WebAssembly browser demo.
 
 ![Rocket snail, modelled and painted in SIMP](docs/images/rocket_snail.jpg)
 
@@ -40,15 +41,15 @@ GUI, the command line, JSON scripts and AI agents use the same code path.
 ## Status
 
 SIMP is version 0.1.0 and a work in progress. Linux is the main desktop
-platform. A Windows x86_64 EXE also builds from Linux and was tested under
-Wine; it has not been tested on physical Windows hardware yet. Rigging,
+platform. The portable Windows x86_64 EXE builds from Linux and was tested
+under Wine; it has not been tested on physical Windows hardware yet. Rigging,
 weights, pose and timeline editing work, but GLB skin and animation clip
 export is not built yet. `PLAN.md` holds the design and the status log.
 `BACKLOG.md` lists deferred scope.
 
 ## Build and run
 
-### Desktop app
+### Linux desktop app
 
 You need Rust 1.95 or newer (edition 2024), Linux with X11 or Wayland, and
 Vulkan or OpenGL drivers. The build also needs the usual development packages
@@ -69,31 +70,66 @@ Some viewport tests use the GPU. They pass reliably one at a time.
 
 ### Windows EXE
 
-Build the portable x86_64 Windows EXE from x86_64 Linux:
+The portable x86_64 Windows EXE is `SIMP-0.1.0-windows-x86_64.exe`. Download
+it from the [v0.1.0 release](https://github.com/pyrestriker/simp/releases/tag/v0.1.0).
+It is one console program for 64-bit Windows with the static MSVC CRT, so it
+needs no Visual C++ Redistributable and no installer. Put it in any folder.
+Start it without a subcommand to open the editor window.
+
+Run it from Windows PowerShell:
+
+```powershell
+.\SIMP-0.1.0-windows-x86_64.exe --version
+.\SIMP-0.1.0-windows-x86_64.exe --open model.simp
+.\SIMP-0.1.0-windows-x86_64.exe cmd mesh.add_primitive '{"primitive":"cube"}'
+.\SIMP-0.1.0-windows-x86_64.exe shot model.simp --out shot.png
+```
+
+In Command Prompt, escape the inner JSON quotes with backslashes:
+
+```bat
+SIMP-0.1.0-windows-x86_64.exe cmd mesh.add_primitive "{\"primitive\":\"cube\"}"
+```
+
+Settings are saved in `%APPDATA%\simp\settings.json` (fallback
+`%USERPROFILE%\AppData\Roaming\simp\settings.json`). The file picker starts in
+the working folder and its Home button opens `%USERPROFILE%`. The EXE has no
+installer, icon or file association yet.
+
+The `cmd`, `run`, `docs`, `check`, `mcp` and `shot` subcommands match the
+Linux build. The stdio MCP server works the same way:
+
+```powershell
+'{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | .\SIMP-0.1.0-windows-x86_64.exe mcp
+```
+
+```bat
+echo {"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}| SIMP-0.1.0-windows-x86_64.exe mcp
+```
+
+The agent plugin in `plugins/simp/` expects a bare `simp` command on `PATH`.
+Copy or rename the EXE to `simp.exe` in a folder on `PATH` to use it.
+
+Verify the download with
+`certutil -hashfile SIMP-0.1.0-windows-x86_64.exe SHA256` and compare the
+result with the SHA-256 checksum in the release notes.
+
+To build the EXE from x86_64 Linux:
 
 ```sh
 ./packaging/build-windows.sh
 ```
 
-The script writes `dist/SIMP-0.1.0-windows-x86_64.exe` (self-contained with
-the static MSVC CRT, so it needs no Visual C++ Redistributable), its `.sha256`
-checksum and `dist/README-windows.md`. It needs the Rust MSVC target,
-`cargo-xwin` and the LLVM Clang tools (`clang`, `lld-link`, `llvm-lib` and
-`llvm-rc`); the script installs the target and `cargo-xwin` when they are
-missing.
-
-Run it from Windows Command Prompt or PowerShell:
-
-```powershell
-.\SIMP-0.1.0-windows-x86_64.exe --open model.simp
-.\SIMP-0.1.0-windows-x86_64.exe shot model.simp --out shot.png
-```
+The script writes `dist/SIMP-0.1.0-windows-x86_64.exe`, its `.sha256` checksum
+and `dist/README-windows.md`. It needs the Rust MSVC target, `cargo-xwin` and
+the LLVM Clang tools (`clang`, `lld-link`, `llvm-lib` and `llvm-rc`); the
+script installs the target and `cargo-xwin` when they are missing.
 
 The EXE was tested under Wine 8 (Lutris Wine-GE) with Xvfb and Mesa lavapipe,
 not on physical Windows hardware. Under Wine, the EXE selects the Vulkan
 backend automatically; `shot` and the window need an X display (Xvfb is
-enough). On Windows it uses DX12. See `packaging/README-windows.md` for
-details, CLI examples and MCP notes.
+enough). On Windows it uses DX12. `packaging/README-windows.md` has the Wine
+test recipe and the full test list.
 
 ### AppImage
 

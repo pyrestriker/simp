@@ -4857,3 +4857,9 @@ Follow-up pass after the audit of the same fix:
   (`git archive` of tag `v0.1.0`, 311 tracked files, top-level
   `SIMP-0.1.0/`). The release notes list the four files and checksums.
   Updated `PLAN.md` (§52) and `MAP.md`; the tag and `main` stay at `16a0bea`.
+- 2026-12-29: Expanded the root `README.md` Windows EXE section into full
+  Windows documentation (release download, PowerShell and Command Prompt
+  examples, `%APPDATA%\simp\settings.json`, checksum check, CLI and MCP,
+  `simp.exe` on `PATH`, Linux cross-build steps, Wine test note). Intro and
+  status mention the portable Windows EXE; updated `MAP.md` and `PLAN.md`
+  (§53). Docs-only change.
