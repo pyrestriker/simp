@@ -4847,3 +4847,13 @@ Follow-up pass after the audit of the same fix:
   exact URLs to a registry URL-handler stub). Updated `docs.rs` and
   regenerated `docs/ai/MANUAL.md` and `plugins/simp`; updated `AGENTS.md`,
   `MAP.md` and `PLAN.md` (§51). Live web Preview not redeployed; no push.
+- 2026-12-29: Published the first GitHub release `v0.1.0` at
+  https://github.com/pyrestriker/simp/releases/tag/v0.1.0 after pushing
+  `main` (`2a81756..16a0bea`, including the Windows EXE and Settings links
+  commits). The public, latest release has four uploaded assets; downloaded
+  copies matched every SHA-256 digest: `SIMP-0.1.0-x86_64.AppImage`,
+  `SIMP-0.1.0-windows-x86_64.exe`, `SIMP-0.1.0-plugin.zip` (29 files,
+  top-level `simp/`, matches `plugins/simp`) and `SIMP-0.1.0-source.tar.gz`
+  (`git archive` of tag `v0.1.0`, 311 tracked files, top-level
+  `SIMP-0.1.0/`). The release notes list the four files and checksums.
+  Updated `PLAN.md` (§52) and `MAP.md`; the tag and `main` stay at `16a0bea`.

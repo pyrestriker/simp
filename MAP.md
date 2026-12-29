@@ -85,6 +85,15 @@ Settings About row (`Ko-fi · GitHub · Made with Freebuff`) was checked under
 Wine: the screenshot was viewed and clicking GitHub and Made with Freebuff
 passed both exact URLs to a registry URL-handler stub. Not tested on physical
 Windows hardware.
+GitHub release `v0.1.0` (2026-12-29, latest, public, not draft or prerelease):
+https://github.com/pyrestriker/simp/releases/tag/v0.1.0, with `main` and tag
+`v0.1.0` at `16a0bea`. Assets: `SIMP-0.1.0-x86_64.AppImage` (sha256
+`d54c58f9bf25e49d9121db4f30530d36c99faf01b5535692e11c3d7fc3477e8c`),
+`SIMP-0.1.0-windows-x86_64.exe` (sha256
+`6616e531edce9761da249439af7f192f9467ad62ab8cca8ec2ededd4d53865d5`),
+`SIMP-0.1.0-plugin.zip` (`plugins/simp`, 29 files, top-level `simp/`) and
+`SIMP-0.1.0-source.tar.gz` (`git archive` of the tag, 311 files, top-level
+`SIMP-0.1.0/`). Downloaded release assets matched all four digests.
 Earlier on 2026-12-26, after fixing Vector opaque compositing seams found by a live GUI
 check of generator stripes and spots in Pixel and Vector modes: opaque solid
 layers resolve the topmost shape per 4×4 subsample and shape coverage is

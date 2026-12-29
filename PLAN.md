@@ -4076,7 +4076,30 @@ current status.
     or `api-ms-win-crt-*`). Under Wine the Settings screenshot was viewed and
     clicking GitHub and Made with Freebuff passed both exact URLs to a
     registry URL-handler stub.
-- The live web Preview was not redeployed and no release was published.
-  Final Linux checks: fmt, clippy, workspace tests (910 passed, 0 failed,
-  2 ignored), rustdoc and `cargo xwin check --workspace --all-targets
-  --locked --offline --target x86_64-pc-windows-msvc` pass.
+- The live web Preview was not redeployed at that time; a GitHub release
+  followed in §52. Final Linux checks: fmt, clippy, workspace tests (910
+  passed, 0 failed, 2 ignored), rustdoc and `cargo xwin check --workspace
+  --all-targets --locked --offline --target x86_64-pc-windows-msvc` pass.
+
+## §52 GitHub release v0.1.0
+
+- Published the first public GitHub release `v0.1.0` at
+  https://github.com/pyrestriker/simp/releases/tag/v0.1.0 on 2026-12-29.
+  `main` and tag `v0.1.0` both point at commit `16a0bea`; the release is
+  latest, not draft and not prerelease.
+- Assets (all `state: uploaded`; downloaded copies match these SHA-256
+  digests):
+  - `SIMP-0.1.0-x86_64.AppImage` (9,071,096 bytes, sha256
+    `d54c58f9bf25e49d9121db4f30530d36c99faf01b5535692e11c3d7fc3477e8c`)
+  - `SIMP-0.1.0-windows-x86_64.exe` (22,150,144 bytes, sha256
+    `6616e531edce9761da249439af7f192f9467ad62ab8cca8ec2ededd4d53865d5`)
+  - `SIMP-0.1.0-plugin.zip` (82,691 bytes, sha256
+    `b55e28a3183a5e205051a151b27da004043c2ace4bc80635ad6ed5eac8f9baf1`):
+    `plugins/simp` zipped with top-level `simp/`, 29 files; the extracted copy
+    matches `plugins/simp`.
+  - `SIMP-0.1.0-source.tar.gz` (2,105,120 bytes, sha256
+    `9d016733f4a7daa809208f71c4ee6ed233efd7e6a0d392a186ddd2fdc6e0c6cc`):
+    `git archive` of tag `v0.1.0` with top-level `SIMP-0.1.0/`, 311 tracked
+    files, no `dist/` or `target/`.
+- Release notes list the four files and their full SHA-256 checksums; the
+  browser demo is not an asset.
