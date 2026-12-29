@@ -56,7 +56,8 @@ Last verified: `cargo fmt --all --check`, `cargo clippy --workspace --all-target
 fixing five `simp-core` clippy lints for Rust 1.100 (PLAN §48). The workspace
 tests also pass on 2026-12-29 with `DISPLAY` and `WAYLAND_DISPLAY` unset on
 Mesa lavapipe (`lvp_icd.json`): 909 passed, 0 failed, 2 ignored, no GPU-test
-skips. GitHub CLI
+skips. The first GitHub Actions run (`52571032558`, push `9bd570a`) passed on
+2026-12-29 with the same test totals (909 passed, 0 failed, 2 ignored). GitHub CLI
 2.108.0 is installed at `~/.local/bin/gh`, signed in as `pyrestriker` with the
 `gh auth git-credential` helper; the public remote is
 `https://github.com/pyrestriker/simp` (`main` tracks `origin/main`). Earlier on

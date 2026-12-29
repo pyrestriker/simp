@@ -4757,3 +4757,10 @@ Follow-up pass after the audit of the same fix:
   `VK_DRIVER_FILES` set to `/usr/share/vulkan/icd.d/lvp_icd.json`,
   `WGPU_BACKEND=vulkan`): 909 passed, 0 failed, 2 ignored, no skipped GPU
   tests.
+- Pushed commit `9bd570a` (workflow and docs). The first GitHub Actions run
+  `52571032558` (push event) completed with `success` on 2026-12-29: drivers
+  14 s, Rust 1.100.1 setup 9 s, fmt 2 s, clippy 149 s, tests 479 s (909
+  passed, 0 failed, 2 ignored), rustdoc 7 s, job 681 s with a cold cache; the
+  cache was saved. The render suites took 8.98 s and 10.22 s, matching the
+  local lavapipe run. Run URL:
+  https://github.com/pyrestriker/simp/actions/runs/52571032558
