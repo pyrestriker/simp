@@ -4118,3 +4118,55 @@ current status.
   mention the portable Windows EXE, the Linux build heading is now `Linux
   desktop app`, and the docs table still points to
   `packaging/README-windows.md`.
+
+## §54 GitHub release v0.1.1 and Preview web update (2027-01-02)
+
+- Bumped the workspace crates, `Cargo.lock`, both plugin manifests and
+  current-version docs to `0.1.1`. Checks passed: fmt, clippy `-D warnings`,
+  rustdoc `-D warnings`, workspace tests serial (979 passed, 0 failed, 2
+  ignored), `sync-plugin.sh --check`, `plugin_package` (3),
+  `simp check shots/blurbie-vein.simp` and `packaging/check-ubuntu2204.sh` on
+  Ubuntu 22.04.5.
+- Windows x86_64 EXE rebuilt on 2027-01-02 with the static MSVC CRT
+  (`dist/SIMP-0.1.1-windows-x86_64.exe`, 22,655,488 bytes, sha256
+  `13230b868d5da0cbc89e9417bef73d16a3087c39b0b8cd9196b59d31a0af1cf5`; only
+  Windows system DLL imports). Tested under Lutris Wine-GE 8-26 with Xvfb and
+  lavapipe: `--version` (`simp 0.1.1`), `--help`, `cmd --json
+  mesh.add_primitive`, `run`, `check` (`model.simp` and
+  `shots/blurbie-vein.simp`), `mcp` initialize/tools/list, headless `shot`
+  iso/front and GUI `--open model.simp --frames 8 --shot --ui-shot` (12 frames,
+  29 fps, `wgpu Vulkan`). A fresh Wine prefix stalled at the update dialog; the
+  existing prefix was reused. Not tested on physical Windows hardware.
+- Linux AppImage rebuilt (`dist/SIMP-0.1.1-x86_64.AppImage`, 9,218,552 bytes,
+  sha256 `919ecb2c1be2032e8561db8f488605143f1d370c0fcdc28cfe2e12b191a48f26`):
+  checksum OK, `--version` `simp 0.1.1`, `check shots/blurbie-vein.simp` OK,
+  `desktop-file-validate` OK and the Ubuntu 22.04.5 CLI/MCP/GUI check passed.
+- Web `dist/web/` built (9 public files, 13.49 MiB, wasm 13,946,389 bytes,
+  sha256 `935275a05d8e057d0d15e16f7bb947aa04876a61bc149680bb17ecb6ee7c2046`).
+  `packaging/smoke-web.py` was updated for the three-lane timeline desktop and
+  compact landscape/portrait layouts; the full smoke passed locally.
+- Committed release changes as `6e25f16` (`Release SIMP 0.1.1`), pushed `main`
+  and tag `v0.1.1`, and published public latest release `v0.1.1` (not draft or
+  prerelease) at https://github.com/pyrestriker/simp/releases/tag/v0.1.1.
+  Assets (all uploaded; downloaded copies match):
+  - `SIMP-0.1.1-x86_64.AppImage` (9,218,552 bytes, sha256
+    `919ecb2c1be2032e8561db8f488605143f1d370c0fcdc28cfe2e12b191a48f26`)
+  - `SIMP-0.1.1-windows-x86_64.exe` (22,655,488 bytes, sha256
+    `13230b868d5da0cbc89e9417bef73d16a3087c39b0b8cd9196b59d31a0af1cf5`)
+  - `SIMP-0.1.1-plugin.zip` (92,136 bytes, sha256
+    `8a9bb4a7b0a328f0d71d3835bc28abf9568d9e18b13462ff62d0bd6d4ba56ba8`):
+    `plugins/simp` zipped with top-level `simp/`, 29 files; extracted copy
+    matches `plugins/simp`.
+  - `SIMP-0.1.1-source.tar.gz` (2,215,180 bytes, sha256
+    `00fc3cb7ec075b28c19825740600f2962e9c2c798bba7e4f2c076152f38e49b8`):
+    `git archive` of tag `v0.1.1` with top-level `SIMP-0.1.1/`, 313 tracked
+    files, no `dist/` or `target/`.
+- Release notes list the four files and their full SHA-256 checksums; the
+  browser demo is not an asset.
+- Deployed `dist/web` to the existing Preview
+  (`simp-browser-demo-qc2cik-preview.freebuff.site`) with manifest
+  `freebuff-site.json`, requestId `simp-web-20270102-preview-v0-1-1`,
+  operation `8707c512-3569-4559-b050-b6ddaa338b83`, deployed_at
+  `2027-01-02T03:05:14.670Z`; inspect shows `published: true`. Production
+  remains unpublished. `check-web-live.py` passed for HTML, WASM and 6 other
+  files, and full `smoke-web.py` against the live Preview passed in 215 s.

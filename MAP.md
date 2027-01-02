@@ -75,7 +75,12 @@ options and `surface.curve.set_style`, `.simp` old-file defaults, per-curve
 shot and Animate drawing, Blurbie's 43 vein curves set to 10 px `#ff3746`, and
 Animate shelf draft fallback); `simp check shots/blurbie-vein.simp`, `simp docs
 --out docs/ai`, `sync-plugin.sh` (+ `--check`) and `plugin_package` (3 passed)
-also passed.
+also passed. Release v0.1.1 was built and checked on 2027-01-02: Windows EXE
+(22,655,488 bytes, sha256 `13230b86…`) passed CLI/MCP/shot/GUI checks under
+Wine; AppImage (9,218,552 bytes, sha256 `919ecb2c…`) passed checksum,
+`--version`, `check` and the Ubuntu 22.04.5 check; web `dist/web` built (9
+public files, 13.49 MiB, wasm 13,946,389 bytes) and `smoke-web.py` passed
+locally and against the live Preview.
 The earlier 2026-12-29 serial run passed 910 after the Windows EXE audit fixes
 (PLAN §48 and §50); the extra test is the Windows settings-folder rule, which
 now runs on Linux too. An earlier 2026-12-29 run
@@ -86,37 +91,43 @@ first GitHub Actions run (`52571032558`, push `9bd570a`). GitHub CLI
 2.108.0 is installed at `~/.local/bin/gh`, signed in as `pyrestriker` with the
 `gh auth git-credential` helper; the public remote is
 `https://github.com/pyrestriker/simp` (`main` tracks `origin/main`). Windows
-x86_64 EXE built on 2026-12-29 with `cargo-xwin` 0.25.0, Rust 1.100.1 MSVC
+x86_64 EXE built on 2027-01-02 with `cargo-xwin` 0.25.0, Rust 1.100.1 MSVC
 target, LLVM 19 and `./packaging/build-windows.sh`; static MSVC CRT
-(`-C target-feature=+crt-static`), 22 MB `dist/SIMP-0.1.0-windows-x86_64.exe`,
-sha256 `6616e531edce9761da249439af7f192f9467ad62ab8cca8ec2ededd4d53865d5`.
-`llvm-readobj --coff-imports` shows only Windows system DLLs, including
-`shlwapi.dll` from the eframe `links` URL opener (no
-`MSVCP140.dll`/`VCRUNTIME140.dll`). Tested under the Lutris Wine-GE 8-26 runner
-(wine-8.0 staging) with a private prefix, Xvfb `:97` and Mesa lavapipe: CLI
-commands (including Command Prompt JSON quoting and `echo ... | simp.exe mcp`
-via `cmd /c`), file overwrite, checks (`model.simp` and tracked `tree.simp`),
-headless `shot` (both 1280x800, viewed), PNG/APNG overwrite and frame folders
-(new and existing empty), Vector UV export into an existing empty folder,
-`mcp`, and the GUI (`--frames 8 --shot --ui-shot`, 12 frames at 30/32 fps,
-`wgpu Vulkan`, screenshots viewed). `main.rs::running_under_wine`
-(`wine_get_version` in `ntdll.dll`) sets `WGPU_BACKEND=vulkan` for GUI startup
-when unset; the final build's GUI passed with no backend override. Wine's
-Vulkan driver needs an X display (also for headless `shot`). The Windows
-settings-folder test runs on Linux too. On 2026-12-29 the rebuilt EXE's
-Settings About row (`Ko-fi · GitHub · Made with Freebuff`) was checked under
-Wine: the screenshot was viewed and clicking GitHub and Made with Freebuff
-passed both exact URLs to a registry URL-handler stub. Not tested on physical
-Windows hardware.
-GitHub release `v0.1.0` (2026-12-29, latest, public, not draft or prerelease):
-https://github.com/pyrestriker/simp/releases/tag/v0.1.0, with `main` and tag
-`v0.1.0` at `16a0bea`. Assets: `SIMP-0.1.0-x86_64.AppImage` (sha256
-`d54c58f9bf25e49d9121db4f30530d36c99faf01b5535692e11c3d7fc3477e8c`),
-`SIMP-0.1.0-windows-x86_64.exe` (sha256
-`6616e531edce9761da249439af7f192f9467ad62ab8cca8ec2ededd4d53865d5`),
-`SIMP-0.1.0-plugin.zip` (`plugins/simp`, 29 files, top-level `simp/`) and
-`SIMP-0.1.0-source.tar.gz` (`git archive` of the tag, 311 files, top-level
-`SIMP-0.1.0/`). Downloaded release assets matched all four digests.
+(`-C target-feature=+crt-static`), 22,655,488 bytes
+`dist/SIMP-0.1.1-windows-x86_64.exe`, sha256
+`13230b868d5da0cbc89e9417bef73d16a3087c39b0b8cd9196b59d31a0af1cf5`.
+`llvm-readobj --coff-imports` shows only Windows system DLLs (including
+`shlwapi.dll`; no `MSVCP140.dll`/`VCRUNTIME140.dll` or `api-ms-win-crt-*`).
+Tested under the Lutris Wine-GE 8-26 runner (wine-8.0 staging) with a private
+prefix, Xvfb `:97` and Mesa lavapipe (a fresh `wineboot -u` stalled at the
+update dialog, so the prefix was reused after a 20 s boot): `--version`
+(`simp 0.1.1`), `--help`, `cmd --json mesh.add_primitive`, `run --json`,
+`check` (`model.simp` and `shots/blurbie-vein.simp`), `mcp`
+initialize/tools/list, headless `shot` iso/front 1280x800 PNGs, and GUI
+`--open model.simp --frames 8 --shot --ui-shot` rendered 12 frames at 29 fps
+`wgpu Vulkan` (1180x682 viewport and 1280x800 UI shots viewed).
+`main.rs::running_under_wine` (`wine_get_version` in `ntdll.dll`) sets
+`WGPU_BACKEND=vulkan` for GUI startup when unset; Wine's Vulkan driver needs
+an X display (also for headless `shot`). The Windows settings-folder test runs
+on Linux too. The earlier 2026-12-29 v0.1.0 build (sha256
+`6616e531edce9761da249439af7f192f9467ad62ab8cca8ec2ededd4d53865d5`) passed
+CLI/MCP/shot/GUI and Settings About link checks under Wine. Not tested on
+physical Windows hardware.
+GitHub release `v0.1.1` (2027-01-02, latest, public, not draft or prerelease):
+https://github.com/pyrestriker/simp/releases/tag/v0.1.1, with `main` and tag
+`v0.1.1` at `6e25f16` (commit `6e25f161cdfb8cb912924eca4956504758ff6a5f`).
+Assets (all `state: uploaded`; downloaded copies match these SHA-256 digests):
+`SIMP-0.1.1-x86_64.AppImage` (9,218,552 bytes, sha256
+`919ecb2c1be2032e8561db8f488605143f1d370c0fcdc28cfe2e12b191a48f26`),
+`SIMP-0.1.1-windows-x86_64.exe` (22,655,488 bytes, sha256
+`13230b868d5da0cbc89e9417bef73d16a3087c39b0b8cd9196b59d31a0af1cf5`),
+`SIMP-0.1.1-plugin.zip` (92,136 bytes, sha256
+`8a9bb4a7b0a328f0d71d3835bc28abf9568d9e18b13462ff62d0bd6d4ba56ba8`,
+`plugins/simp`, 29 files, top-level `simp/`) and
+`SIMP-0.1.1-source.tar.gz` (2,215,180 bytes, sha256
+`00fc3cb7ec075b28c19825740600f2962e9c2c798bba7e4f2c076152f38e49b8`,
+`git archive` of the tag, 313 tracked files, top-level `SIMP-0.1.1/`).
+Earlier release `v0.1.0` (2026-12-29) is at tag `16a0bea`.
 Earlier on 2026-12-26, after fixing Vector opaque compositing seams found by a live GUI
 check of generator stripes and spots in Pixel and Vector modes: opaque solid
 layers resolve the topmost shape per 4×4 subsample and shape coverage is
@@ -356,17 +367,20 @@ Set/Remove/Clear Hair Keys, green dots, scrubbing, playback and hair-key drag
 commit/Escape cancel. The previous 770-test run on 2026-12-22 covered the
 timeline tight-hit-zone and zoom review; the earlier 766-test run on 2026-12-21
 covered hair transform keys and Animate hair keyframing, the Bushy/Leafy Tree
-generator update and the tree growth proof. The browser demo was rebuilt and republished on 2026-12-29 with the WebGL 2
-Vector Base shader fix and `favicon.ico` (`./packaging/build-web.sh`: 9 public
-files, 13.28 MiB, deploy check ok; wasm unchanged 13,720,557 bytes, sha256
-`889fabacb4a7b3e7751606211f0ef7561513933cd2749731e9455ea260a201a6`;
-`favicon.ico` 6,558 bytes, sha256
-`308bc44dd24d787e133a6538ddaf11c59c5f67116f77e4dc8adbf8b6da58e979`; existing
-warnings for unused `height` in `simp-core` and wasm dead code
+generator update and the tree growth proof. The browser demo was rebuilt and redeployed to Preview on 2027-01-02 for
+v0.1.1 (`./packaging/build-web.sh`: 9 public files, 13.49 MiB, deploy check ok;
+wasm 13,946,389 bytes, sha256
+`935275a05d8e057d0d15e16f7bb947aa04876a61bc149680bb17ecb6ee7c2046`; known
+harmless wasm warnings for unused `height` in `simp-core` and dead code
 `script_command_count`/`visible_faces_for`). Preview `published: true` was
-deployed with operation `a76a608b-3c0f-4839-b904-61b877094b17`, requestId
-`simp-web-20261229-preview-favicon`, deployed_at
-`2026-12-29T04:56:01.491Z`; Production stays unpublished.
+deployed with operation `8707c512-3569-4559-b050-b6ddaa338b83`, requestId
+`simp-web-20270102-preview-v0-1-1`, deployed_at
+`2027-01-02T03:05:14.670Z`, URL
+https://simp-browser-demo-qc2cik-preview.freebuff.site; Production stays
+unpublished. `packaging/smoke-web.py` passed locally and against the live
+Preview after updating timeline, preset, panel-scroll and Reset Pose
+coordinates for the three-lane timeline on desktop, compact portrait and
+compact landscape.
 `check-web-live.py` passes (HTML, WASM `application/wasm` size/SHA-256 and 6
 other files including `favicon.ico` match `dist/web` with deployment
 headers). Chrome 159 (Flatpak) loaded the live Preview on 2026-12-29,
@@ -433,7 +447,9 @@ repository; changes stay in the working tree. Scratch files go in `/tmp` and
 are removed when done.
 
 AppImage: `./packaging/build-appimage.sh` builds the release binary and writes
-`dist/SIMP-0.1.0-x86_64.AppImage` (9,210,360 bytes for the 2027-01-01 build), its `.sha256`
+`dist/SIMP-0.1.1-x86_64.AppImage` (9,218,552 bytes for the 2027-01-02 release
+build, sha256
+`919ecb2c1be2032e8561db8f488605143f1d370c0fcdc28cfe2e12b191a48f26`), its `.sha256`
 checksum and
 `dist/README.md` (copied from `packaging/README.md`). It downloads
 appimagetool, linuxdeploy and the type-2 runtime into `target/appimage-tools`
@@ -519,7 +535,11 @@ build has 92 commands / 184 ids), and passes on Ubuntu 22.04.5 (libc6 2.35,
 Xvfb, Mesa lavapipe Vulkan) with the final artifact; `target/ubuntu2204-check.png`
 was reviewed and shows the complete floor grid. Ubuntu 22.04 prints harmless
 weak `GLIBC_2.39` loader warnings from Rust std's weak pidfd symbols; all steps
-pass.
+pass. Rebuilt on 2027-01-02 for the v0.1.1 release: 9,218,552 bytes, sha256
+`919ecb2c1be2032e8561db8f488605143f1d370c0fcdc28cfe2e12b191a48f26`; checksum
+OK, `--version` `simp 0.1.1`, `check shots/blurbie-vein.simp` OK,
+`desktop-file-validate` OK, and `packaging/check-ubuntu2204.sh` passed on
+Ubuntu 22.04.5 (CLI/MCP/GUI; `target/ubuntu2204-check.png` updated).
 
 Painted GLB export check (standalone, not part of the workspace checks):
 `tools/bevy_glb_check/run.sh` builds the 1 m painted cube fixture, exports it
