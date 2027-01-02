@@ -9,7 +9,7 @@ struct Globals {
     light: vec4<f32>,
     // rgb = colour, a = alpha.
     color: vec4<f32>,
-    // x = has_paint, y = height_view, z/w unused.
+    // x = has_paint, y = height_view, z = grid fade start, w = grid half extent.
     params: vec4<f32>,
 };
 
@@ -146,7 +146,10 @@ fn vs_line(@location(0) pos: vec3<f32>) -> LineOut {
 
 @fragment
 fn fs_line(in: LineOut) -> @location(0) vec4<f32> {
-    // Fade the grid towards its outer edge.
-    let fade = 1.0 - smoothstep(6.0, 12.0, length(in.world_pos.xz));
+    // Fade the square grid to zero at its own edge. A radial fade cuts the
+    // corners early and leaves the edge lines visible, which makes the flat
+    // floor look curved when zoomed out.
+    let edge = max(abs(in.world_pos.x), abs(in.world_pos.z));
+    let fade = 1.0 - smoothstep(g.params.z, g.params.w, edge);
     return vec4<f32>(g.color.rgb, g.color.a * fade);
 }

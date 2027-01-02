@@ -227,6 +227,7 @@ impl App {
                     }
                     self.run("mesh.generate", params);
                     if self.doc.history.depth() != depth {
+                        self.use_object_selection_mode();
                         self.frame_view();
                     }
                 }

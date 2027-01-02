@@ -3,7 +3,10 @@
 use eframe::egui;
 use egui::{Align2, Color32, FontId, Rect, Sense, Stroke, Vec2};
 use serde_json::json;
-use simp_core::{AnimationPreset, Falloff, Mode as MeshMode};
+use simp_core::{
+    AnimationPreset, Falloff, MAX_SURFACE_CURVE_WIDTH, Mode as MeshMode,
+    SURFACE_CURVE_KEY_TIME_EPSILON,
+};
 
 use crate::icons;
 use crate::panel_ui::{changed_model, hair_model_hint, hair_model_hit};
@@ -18,11 +21,11 @@ use crate::{
 const TIMELINE_KEY_REACH: f32 = 5.0;
 /// Vertical half-height of each key dot lane inside the timeline strip.
 const TIMELINE_KEY_LANE: f32 = 6.0;
-/// Desktop timeline strip: text row, bone key lane, hair key lane and lower
-/// playhead handle.
-const TIMELINE_HEIGHT: f32 = 46.0;
+/// Desktop timeline strip: text row, bone key lane, hair key lane, surface
+/// curve key lane and lower playhead handle.
+const TIMELINE_HEIGHT: f32 = 64.0;
 /// Larger timeline controls for touch input in the compact shell.
-const COMPACT_TIMELINE_HEIGHT: f32 = 58.0;
+const COMPACT_TIMELINE_HEIGHT: f32 = 80.0;
 const COMPACT_TIMELINE_KEY_REACH: f32 = 8.0;
 const COMPACT_TIMELINE_KEY_LANE: f32 = 7.0;
 /// Wider horizontal grab for marker flags, which sit in their own top band.
@@ -38,6 +41,12 @@ const TIMELINE_MAX_ZOOM: f32 = 16.0;
 /// and draggable.
 const TIMELINE_HAIR_LANE_OFFSET: f32 = 8.0;
 const COMPACT_TIMELINE_HAIR_LANE_OFFSET: f32 = 11.0;
+/// Surface curve style keys sit below the hair keys so all three rows stay
+/// readable and draggable.
+const TIMELINE_CURVE_LANE_OFFSET: f32 = 15.0;
+const COMPACT_TIMELINE_CURVE_LANE_OFFSET: f32 = 20.0;
+/// Violet dots mark surface curve style keys on the timeline.
+const TIMELINE_CURVE_COLOR: Color32 = Color32::from_rgb(190, 140, 255);
 
 /// Index range of the marker-time group that contains marker `index`.
 /// Markers sort by time, so a group starts at its earliest marker and includes
@@ -80,6 +89,16 @@ fn timeline_hair_lane_y(rect: Rect, compact: bool) -> f32 {
         }
 }
 
+/// Centre Y of the bottom surface curve key lane inside a timeline strip.
+fn timeline_curve_lane_y(rect: Rect, compact: bool) -> f32 {
+    rect.center().y
+        + if compact {
+            COMPACT_TIMELINE_CURVE_LANE_OFFSET
+        } else {
+            TIMELINE_CURVE_LANE_OFFSET
+        }
+}
+
 /// Visible part of the timeline strip: pixel edges, key lanes, hit bands and
 /// the time window.
 #[derive(Clone, Copy)]
@@ -88,6 +107,7 @@ struct TimelineView {
     right: f32,
     bone_y: f32,
     hair_y: f32,
+    curve_y: f32,
     compact: bool,
     reach: f32,
     lane: f32,
@@ -110,6 +130,7 @@ impl TimelineView {
             right: track.right() - 8.0,
             bone_y: timeline_bone_lane_y(track),
             hair_y: timeline_hair_lane_y(track, compact),
+            curve_y: timeline_curve_lane_y(track, compact),
             compact,
             reach,
             lane,
@@ -145,6 +166,7 @@ impl TimelineView {
         match track {
             TimelineTrack::Bone(_) => self.bone_y,
             TimelineTrack::Hair => self.hair_y,
+            TimelineTrack::Curve => self.curve_y,
         }
     }
 }
@@ -349,6 +371,73 @@ impl App {
             self.hits.push((name, response.rect));
             if response.clicked() {
                 primitive = Some(name);
+            }
+        }
+        if !self.doc.surface_curves.is_empty() {
+            ui.add_space(6.0);
+            let response = hover_hint(
+                ui.add(egui::Button::new("Bake curves")),
+                "Turn every surface curve into mesh edges and clear the curves. Push/Pull and Bevel work again after baking.",
+            );
+            self.hits.push(("Bake curves", response.rect));
+            if response.clicked() {
+                self.commit_curve_style_edit();
+                self.run("surface.curve.bake", json!({}));
+            }
+        }
+        let picked = self.selected_curve.and_then(|id| {
+            self.doc
+                .surface_curves
+                .get(id)
+                .map(|curve| (id, curve.color, curve.width))
+        });
+        let picked_id = picked.map(|picked| picked.0);
+        if self
+            .curve_style_edit
+            .as_ref()
+            .is_some_and(|edit| Some(edit.id) != picked_id)
+        {
+            self.commit_curve_style_edit();
+        }
+        if let Some((id, mut color, mut width)) = picked {
+            ui.add_space(6.0);
+            ui.label(format!("curve {id}"));
+            ui.label("width");
+            let response = hover_hint(
+                ui.add(
+                    egui::DragValue::new(&mut width)
+                        .range(0.0..=MAX_SURFACE_CURVE_WIDTH)
+                        .speed(0.1)
+                        .fixed_decimals(1),
+                ),
+                "Line width in pixels for the picked surface curve's own style. Style keys override it in Animate mode.",
+            );
+            self.hits.push(("Curve width", response.rect));
+            let width_changed = response.changed();
+            let width_finished = response.drag_stopped()
+                || response.lost_focus()
+                || (width_changed && !response.has_focus() && !response.dragged());
+            ui.label("colour");
+            let response = hover_hint(
+                ui.color_edit_button_srgb(&mut color),
+                "Choose the line colour for the picked surface curve's own style. Style keys override it in Animate mode.",
+            );
+            self.hits.push(("Curve colour", response.rect));
+            let color_changed = response.changed();
+            ui.label(format!("#{:02x}{:02x}{:02x}", color[0], color[1], color[2]));
+            if width_changed {
+                self.edit_picked_curve_style(id, color, width, false);
+            }
+            if color_changed {
+                self.edit_picked_curve_style(id, color, width, true);
+            }
+            let commit = self.curve_style_edit.as_ref().is_some_and(|edit| {
+                edit.id == id
+                    && (width_finished
+                        || (edit.color_picker && !egui::Popup::is_any_open(ui.ctx())))
+            });
+            if commit {
+                self.commit_curve_style_edit();
             }
         }
         ui.add_space(6.0);
@@ -1111,6 +1200,10 @@ impl App {
             }
             ui.label(format!("markers: {}", self.doc.markers.markers().len()));
         });
+        if !self.doc.surface_curves.is_empty() {
+            self.sync_curve_key_fields();
+            self.curve_key_shelf(ui);
+        }
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
             ui.spacing_mut().button_padding = Vec2::new(4.0, 2.0);
@@ -1252,6 +1345,153 @@ impl App {
         });
     }
 
+    /// Surface curve style fields and key buttons in the Animate shelf.
+    fn curve_key_shelf(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
+            ui.spacing_mut().button_padding = Vec2::new(4.0, 2.0);
+            let key_count = self.doc.surface_curve_animation.key_count();
+            let key_near = self
+                .doc
+                .surface_curve_animation
+                .keys()
+                .iter()
+                .any(|key| (key.time - self.animation_time).abs() <= 0.05);
+            let mut edited = false;
+            let mut style_changed = false;
+            ui.label("curve");
+            let response = hover_hint(
+                ui.checkbox(&mut self.curve_key_draft.style.visible, "visible"),
+                "Show or hide every surface curve from the next key onward. Visibility holds between keys.",
+            );
+            self.hits.push(("Curve visible", response.rect));
+            style_changed |= response.changed();
+            edited |= response.changed() || response.clicked() || response.has_focus();
+            ui.label("opacity");
+            let response = hover_hint(
+                ui.add(
+                    egui::DragValue::new(&mut self.curve_key_draft.style.opacity)
+                        .range(0.0..=1.0)
+                        .speed(0.01)
+                        .fixed_decimals(2),
+                ),
+                "Line opacity for the next surface curve key, from 0 (clear) to 1 (opaque).",
+            );
+            self.hits.push(("Curve opacity", response.rect));
+            style_changed |= response.changed();
+            edited |= response.changed() || response.clicked() || response.has_focus();
+            ui.label("width");
+            let response = hover_hint(
+                ui.add(
+                    egui::DragValue::new(&mut self.curve_key_draft.style.width)
+                        .range(0.0..=MAX_SURFACE_CURVE_WIDTH)
+                        .speed(0.1)
+                        .fixed_decimals(1),
+                ),
+                "Line width in pixels for the next surface curve key.",
+            );
+            self.hits.push(("Curve width", response.rect));
+            style_changed |= response.changed();
+            edited |= response.changed() || response.clicked() || response.has_focus();
+            ui.label("colour");
+            let mut srgb = self.curve_key_draft.style.color;
+            let response = hover_hint(
+                ui.color_edit_button_srgb(&mut srgb),
+                "Choose the line colour for the next surface curve key.",
+            );
+            self.hits.push(("Curve colour", response.rect));
+            if response.changed() {
+                self.curve_key_draft.style.color = srgb;
+                style_changed = true;
+            }
+            edited |= response.changed() || response.clicked() || response.has_focus();
+            ui.label(format!("#{:02x}{:02x}{:02x}", srgb[0], srgb[1], srgb[2]));
+            if style_changed {
+                self.curve_key_draft.edited = true;
+            }
+            if edited {
+                self.animate_playing = false;
+            }
+            ui.separator();
+            let response = hover_hint(
+                ui.button("Set Curve Key"),
+                "Store the visible, opacity, colour and width fields as one style key for every surface curve at the current time.",
+            );
+            self.hits.push(("Set Curve Key", response.rect));
+            if response.clicked() {
+                self.set_curve_key();
+            }
+            let response = hover_hint(
+                ui.add_enabled(
+                    key_near,
+                    egui::Button::new("Remove Curve Key"),
+                ),
+                "Remove the surface curve style key nearest the current time (within 0.05 s).",
+            );
+            self.hits.push(("Remove Curve Key", response.rect));
+            if response.clicked() {
+                self.remove_curve_key();
+            }
+            let response = hover_hint(
+                ui.add_enabled(
+                    key_count > 0,
+                    egui::Button::new("Clear Curve Keys"),
+                ),
+                "Remove every surface curve style key.",
+            );
+            self.hits.push(("Clear Curve Keys", response.rect));
+            if response.clicked() {
+                self.clear_curve_keys();
+            }
+            ui.label(format!("curve: {key_count} keys"));
+        });
+        let readout_key = self
+            .hovered_curve_key
+            .and_then(|time| self.surface_curve_key_at(time))
+            .map(|key| ("hovered", key))
+            .or_else(|| {
+                self.selected_curve_key
+                    .and_then(|time| self.surface_curve_key_at(time))
+                    .map(|key| ("selected", key))
+            });
+        let readout = match readout_key {
+            Some((state, mut key)) => {
+                if self.curve_key_draft.edited
+                    && (key.time - self.animation_time).abs() < SURFACE_CURVE_KEY_TIME_EPSILON
+                {
+                    let draft = self.curve_key_draft.style;
+                    key.visible = draft.visible;
+                    key.opacity = draft.opacity;
+                    key.color = draft.color;
+                    key.width = draft.width;
+                }
+                format!(
+                    "{state} key {:.2} s: {}, opacity {:.2}, width {:.1} px, #{:02x}{:02x}{:02x}",
+                    key.time,
+                    if key.visible { "visible" } else { "hidden" },
+                    key.opacity,
+                    key.width,
+                    key.color[0],
+                    key.color[1],
+                    key.color[2],
+                )
+            }
+            None => "curve key: hover or select a key".to_string(),
+        };
+        let hint = if readout_key.is_some() {
+            format!(
+                "{readout}. Click a violet key dot in the timeline to select it, or hover one to inspect it."
+            )
+        } else {
+            "Readout for the selected or hovered surface curve style key: its timeline time, visibility, opacity, width and colour. Click a violet key dot in the timeline to select it, or hover one to inspect it.".to_string()
+        };
+        let response = hover_hint(
+            ui.add(egui::Label::new(egui::RichText::new(readout).size(10.5)).truncate()),
+            &hint,
+        );
+        self.hits.push(("Curve key readout", response.rect));
+    }
+
     /// Marker flag under a pointer inside the top marker band. Markers at the
     /// same time share one flag: `cycle` returns the next marker in name order
     /// after the marker selected at the playhead, else the first sorted name;
@@ -1327,9 +1567,11 @@ impl App {
     ) -> Option<(TimelineTrack, f32)> {
         let bone_dy = (pointer.y - view.bone_y).abs();
         let hair_dy = (pointer.y - view.hair_y).abs();
+        let curve_dy = (pointer.y - view.curve_y).abs();
         let bone_near = bone_dy <= view.lane;
         let hair_near = hair_dy <= view.lane;
-        if !bone_near && !hair_near {
+        let curve_near = curve_dy <= view.lane;
+        if !bone_near && !hair_near && !curve_near {
             return None;
         }
         let bone_hit = if bone_near {
@@ -1362,13 +1604,35 @@ impl App {
         } else {
             None
         };
-        // The nearer row wins; in the narrow overlap between rows, fall back
-        // to the other row only when the nearer row has no dot in reach.
-        if bone_near && (!hair_near || bone_dy <= hair_dy) {
-            bone_hit.or(hair_hit)
+        let curve_hit = if curve_near {
+            nearest_timeline_key(
+                pointer.x,
+                view,
+                self.doc
+                    .surface_curve_animation
+                    .keys()
+                    .iter()
+                    .map(|key| (key.time, TimelineTrack::Curve, false)),
+            )
         } else {
-            hair_hit.or(bone_hit)
+            None
+        };
+        // The nearer row wins; in the narrow overlap between rows, fall back
+        // to the other rows only when the nearer row has no dot in reach.
+        let mut chosen: Option<(f32, (TimelineTrack, f32))> = None;
+        for (dy, hit) in [
+            (bone_dy, bone_hit),
+            (hair_dy, hair_hit),
+            (curve_dy, curve_hit),
+        ] {
+            let Some(hit) = hit else {
+                continue;
+            };
+            if chosen.is_none_or(|(best, _)| dy < best) {
+                chosen = Some((dy, hit));
+            }
         }
+        chosen.map(|(_, hit)| hit)
     }
 
     /// Clamp the zoom to 1..16x and return the clip duration and visible span.
@@ -1415,6 +1679,7 @@ impl App {
         match track {
             TimelineTrack::Bone(bone) => self.timeline_bone_name(bone),
             TimelineTrack::Hair => "hair".to_string(),
+            TimelineTrack::Curve => "curve".to_string(),
         }
     }
 
@@ -1426,6 +1691,10 @@ impl App {
         if let TimelineTrack::Bone(bone) = track {
             self.weight_bone = bone;
         }
+        self.selected_curve_key = match track {
+            TimelineTrack::Curve => Some(from_time),
+            TimelineTrack::Bone(_) | TimelineTrack::Hair => None,
+        };
         self.animate_playing = false;
         self.timeline_key_drag = Some(TimelineKeyDrag {
             track,
@@ -1433,11 +1702,13 @@ impl App {
             to_time: from_time,
             before_animation: self.doc.animation.clone(),
             before_hair_animation: self.doc.hair_animation.clone(),
+            before_surface_curve_animation: self.doc.surface_curve_animation.clone(),
             before_pose: self.doc.pose.clone(),
             before_time: self.animation_time,
         });
         self.animation_time = from_time;
         self.apply_animation_preview();
+        self.sync_curve_key_fields();
         let name = self.timeline_track_name(track);
         self.status = format!(
             "moving {name} key: {:.2} s (snap {:.2} s)",
@@ -1447,13 +1718,14 @@ impl App {
 
     /// Preview one snapped key position while the pointer drags the dot.
     fn update_timeline_key_drag(&mut self, pointer_x: f32, view: TimelineView) {
-        let Some((track, from, mut animation, mut hair_animation)) =
+        let Some((track, from, mut animation, mut hair_animation, mut curves)) =
             self.timeline_key_drag.as_ref().map(|drag| {
                 (
                     drag.track,
                     drag.from_time,
                     drag.before_animation.clone(),
                     drag.before_hair_animation.clone(),
+                    drag.before_surface_curve_animation.clone(),
                 )
             })
         else {
@@ -1465,6 +1737,7 @@ impl App {
         let moved = match track {
             TimelineTrack::Bone(bone) => animation.move_key(bone, from, to).is_ok(),
             TimelineTrack::Hair => hair_animation.move_key(from, to).is_ok(),
+            TimelineTrack::Curve => curves.move_key(from, to).is_ok(),
         };
         if !moved {
             return;
@@ -1472,8 +1745,13 @@ impl App {
         let step = timeline_snap_step(duration);
         self.doc.animation = animation;
         self.doc.hair_animation = hair_animation;
+        self.doc.surface_curve_animation = curves;
         self.animation_time = to;
+        if track == TimelineTrack::Curve {
+            self.selected_curve_key = Some(to);
+        }
         self.apply_animation_preview();
+        self.sync_curve_key_fields();
         if let Some(drag) = self.timeline_key_drag.as_mut() {
             drag.to_time = to;
         }
@@ -1488,10 +1766,15 @@ impl App {
             return;
         };
         let name = self.timeline_track_name(drag.track);
+        if drag.track == TimelineTrack::Curve {
+            self.selected_curve_key = Some(drag.from_time);
+        }
         self.doc.animation = drag.before_animation;
         self.doc.hair_animation = drag.before_hair_animation;
+        self.doc.surface_curve_animation = drag.before_surface_curve_animation;
         self.doc.pose = drag.before_pose;
         self.sync_pose_euler();
+        self.sync_curve_key_fields();
         if (drag.to_time - drag.from_time).abs() < 1e-6 {
             self.animation_time = drag.from_time;
             self.apply_animation_preview();
@@ -1519,12 +1802,25 @@ impl App {
                     "to": drag.to_time,
                 }),
             ),
+            TimelineTrack::Curve => self.run(
+                "surface.curve.move_key",
+                json!({
+                    "from": drag.from_time,
+                    "to": drag.to_time,
+                }),
+            ),
         }
         if self.doc.history.depth() == depth {
             // The command failed; show the untouched key again.
             self.animation_time = drag.from_time;
+            if drag.track == TimelineTrack::Curve {
+                self.selected_curve_key = Some(drag.from_time);
+            }
             self.apply_animation_preview();
         } else {
+            if drag.track == TimelineTrack::Curve {
+                self.selected_curve_key = Some(drag.to_time);
+            }
             let snap_step = timeline_snap_step(self.timeline_duration.max(0.5));
             self.status = format!(
                 "moved {name} key to {:.2} s (snap {:.2} s)",
@@ -1541,9 +1837,14 @@ impl App {
         };
         self.doc.animation = drag.before_animation;
         self.doc.hair_animation = drag.before_hair_animation;
+        self.doc.surface_curve_animation = drag.before_surface_curve_animation;
         self.doc.pose = drag.before_pose;
         self.animation_time = drag.before_time;
+        if drag.track == TimelineTrack::Curve {
+            self.selected_curve_key = Some(drag.from_time);
+        }
         self.sync_pose_euler();
+        self.sync_curve_key_fields();
         self.timeline_pointer_cancelled = true;
         true
     }
@@ -1554,6 +1855,7 @@ impl App {
         let Some(marker) = self.doc.markers.markers().get(index).cloned() else {
             return;
         };
+        self.selected_curve_key = None;
         self.animate_playing = false;
         self.marker_name = marker.name.clone();
         self.timeline_duration = self.timeline_duration.max(marker.time);
@@ -1658,7 +1960,7 @@ impl App {
             ui.allocate_exact_size(Vec2::new(width, height), Sense::click_and_drag());
         let response = hover_hint(
             response,
-            "Timeline: click or drag to scrub time. Drag a key dot to retime it with snapping. Bone keys sit on the upper row: the selected bone is pink and other bones are gold. Hair keys are green on the lower row. Cyan flags at the top are named markers; hover one for its name and time, click it to jump there, or drag it to retime it on a 24 fps frame. Click a flag shared by several markers again to cycle through them. While dragging a flag, tap Cancel or press Escape to keep its old time. Hover a dot to see its track and time; click it to jump to that key. The white line is the current time. Use Zoom In for dense keys.",
+            "Timeline: click or drag to scrub time. Drag a key dot to retime it with snapping. Bone keys sit on the upper row: the selected bone is pink and other bones are gold. Hair keys are green on the lower row. Surface curve style keys are violet on the bottom row; hidden curve keys draw as hollow rings. Cyan flags at the top are named markers; hover one for its name and time, click it to jump there, or drag it to retime it on a 24 fps frame. Click a flag shared by several markers again to cycle through them. While dragging a flag, tap Cancel or press Escape to keep its old time. Hover a dot to see its track and time; click it to jump to that key. Click a curve key to select it and show its style in the Animate shelf, or hover one to inspect it. The white line is the current time. Use Zoom In for dense keys.",
         );
         self.hits.push(("Timeline", response.rect));
         self.follow_timeline_playhead();
@@ -1790,11 +2092,13 @@ impl App {
                 None
             };
             let t = if let Some(index) = marker_hit {
+                self.selected_curve_key = None;
                 self.select_marker(index)
                     .expect("clicked timeline marker index is valid")
             } else {
                 match key_hit {
                     Some((TimelineTrack::Bone(bone), time)) => {
+                        self.selected_curve_key = None;
                         self.weight_bone = bone;
                         self.timeline_duration = self.timeline_duration.max(time);
                         let name = self.timeline_bone_name(bone);
@@ -1802,11 +2106,21 @@ impl App {
                         time
                     }
                     Some((TimelineTrack::Hair, time)) => {
+                        self.selected_curve_key = None;
                         self.timeline_duration = self.timeline_duration.max(time);
                         self.status = format!("selected hair key at {:.2} s", time);
                         time
                     }
-                    None => view.time_at(pointer.x),
+                    Some((TimelineTrack::Curve, time)) => {
+                        self.selected_curve_key = Some(time);
+                        self.timeline_duration = self.timeline_duration.max(time);
+                        self.status = format!("selected curve key at {:.2} s", time);
+                        time
+                    }
+                    None => {
+                        self.selected_curve_key = None;
+                        view.time_at(pointer.x)
+                    }
                 }
             };
             self.animate_playing = false;
@@ -1815,6 +2129,10 @@ impl App {
                 self.apply_animation_preview();
             }
         }
+        self.hovered_curve_key = match hovered_key {
+            Some((TimelineTrack::Curve, time)) => Some(time),
+            _ => None,
+        };
         let rect = response.rect;
         let painter = ui.painter_at(rect);
         self.paint_timeline(&painter, rect, view, hovered_key, hovered_marker, selected);
@@ -1852,6 +2170,7 @@ impl App {
         painter.rect_filled(rect, 3.0, Color32::from_rgba_unmultiplied(28, 32, 42, 240));
         let bone_y = view.bone_y;
         let hair_y = view.hair_y;
+        let curve_y = view.curve_y;
         let tick_step = timeline_tick_step(view.span_time);
         let tick_color = Color32::from_rgba_unmultiplied(140, 150, 170, 120);
         let mut tick = (view.start / tick_step).ceil() * tick_step;
@@ -1861,7 +2180,7 @@ impl App {
             painter.line_segment(
                 [
                     egui::pos2(x, bone_y - if tall { 8.0 } else { 5.0 }),
-                    egui::pos2(x, hair_y + if tall { 5.0 } else { 3.0 }),
+                    egui::pos2(x, curve_y + if tall { 5.0 } else { 3.0 }),
                 ],
                 Stroke::new(1.0, tick_color),
             );
@@ -1936,6 +2255,23 @@ impl App {
             let radius = if view.compact { 5.0 } else { 3.0 };
             painter.circle_filled(pos, radius, Color32::from_rgb(110, 230, 150));
         }
+        for key in self.doc.surface_curve_animation.keys() {
+            if !view.shows(key.time) {
+                continue;
+            }
+            let pos = egui::pos2(view.x(key.time), curve_y);
+            let radius = if view.compact { 5.0 } else { 3.0 };
+            if key.visible && key.opacity > 0.0 {
+                painter.circle_filled(pos, radius, TIMELINE_CURVE_COLOR);
+            } else {
+                painter.circle(
+                    pos,
+                    radius,
+                    Color32::TRANSPARENT,
+                    Stroke::new(1.5, TIMELINE_CURVE_COLOR),
+                );
+            }
+        }
         let play_x = view.x(self.animation_time).clamp(view.left, view.right);
         let handle_y = rect.bottom() - if view.compact { 6.0 } else { 5.0 };
         painter.line_segment(
@@ -1965,12 +2301,20 @@ impl App {
                     .iter()
                     .find(|key| (drag.to_time - key.time).abs() < 1e-4)
                     .map(|key| key.time),
+                TimelineTrack::Curve => self
+                    .doc
+                    .surface_curve_animation
+                    .keys()
+                    .iter()
+                    .find(|key| (drag.to_time - key.time).abs() < 1e-4)
+                    .map(|key| key.time),
             };
             if let Some(time) = moving_time {
                 let x = view.x(time);
                 let pos = egui::pos2(x, view.lane_y(drag.track));
                 let moving_color = match drag.track {
                     TimelineTrack::Hair => Color32::from_rgb(110, 230, 150),
+                    TimelineTrack::Curve => TIMELINE_CURVE_COLOR,
                     TimelineTrack::Bone(_) => Color32::from_rgb(255, 120, 230),
                 };
                 let moving_radius = if view.compact { 7.5 } else { 5.5 };
@@ -2008,6 +2352,7 @@ impl App {
             let label = format!("moving {name} key: {:.2} s", drag.to_time);
             let color = match drag.track {
                 TimelineTrack::Hair => Color32::from_rgb(180, 255, 200),
+                TimelineTrack::Curve => Color32::from_rgb(225, 205, 255),
                 TimelineTrack::Bone(_) => Color32::from_rgb(255, 180, 240),
             };
             timeline_top_label(painter, rect, label, color);
@@ -2020,6 +2365,7 @@ impl App {
             let label = format!("key {name}: {time:.2} s");
             let color = match track {
                 TimelineTrack::Hair => Color32::from_rgb(180, 255, 200),
+                TimelineTrack::Curve => Color32::from_rgb(225, 205, 255),
                 TimelineTrack::Bone(_) => Color32::from_rgb(255, 225, 180),
             };
             timeline_top_label(painter, rect, label, color);

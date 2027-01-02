@@ -2555,7 +2555,7 @@ checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
 
 [[package]]
 name = "simp-app"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -2580,7 +2580,7 @@ dependencies = [
 
 [[package]]
 name = "simp-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "glam",
  "png",
@@ -2591,7 +2591,7 @@ dependencies = [
 
 [[package]]
 name = "simp-mcp"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde_json",
  "simp-core",
@@ -2600,7 +2600,7 @@ dependencies = [
 
 [[package]]
 name = "simp-render"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bytemuck",
  "glam",
@@ -2611,7 +2611,7 @@ dependencies = [
 
 [[package]]
 name = "simp-tools"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "glam",
  "serde",

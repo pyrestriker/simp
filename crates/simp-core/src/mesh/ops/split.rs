@@ -195,7 +195,9 @@ pub fn split(
     }
     polys.compact();
 
-    *mesh = polys.to_mesh()?;
+    *mesh = polys.to_mesh().map_err(|_| {
+        OpError::Unsupported("the shape crosses itself; draw a shape that does not overlap")
+    })?;
 
     // A closed loop leaves its region selected: the pieces whose every corner
     // is a point of the loop. A bent loop across two faces picks one piece on

@@ -44,6 +44,8 @@ pub enum Icon {
     Circle,
     /// A half circle arc between two end dots.
     Arc,
+    /// An S-shaped Bezier curve between two end dots.
+    Bezier,
     /// A bent line with dots at both ends.
     Poly,
     /// A box seen from a corner, with three edges meeting in the middle.
@@ -216,6 +218,21 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             ));
             painter.circle_filled(at(2.0, 12.0), 1.4 * k, color);
             painter.circle_filled(at(14.0, 12.0), 1.4 * k, color);
+        }
+        Icon::Bezier => {
+            line(&[
+                (2.0, 11.0),
+                (2.88, 8.53),
+                (4.3, 7.53),
+                (6.06, 7.52),
+                (8.0, 8.0),
+                (9.94, 8.48),
+                (11.7, 8.47),
+                (13.12, 7.47),
+                (14.0, 5.0),
+            ]);
+            painter.circle_filled(at(2.0, 11.0), 1.4 * k, color);
+            painter.circle_filled(at(14.0, 5.0), 1.4 * k, color);
         }
         Icon::Poly => {
             line(&[(2.5, 11.5), (5.5, 5.5), (9.5, 10.5), (13.5, 4.0)]);

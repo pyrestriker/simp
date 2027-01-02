@@ -1,18 +1,22 @@
 # SIMP Vector UVs — data and command spec
 
 Status (2026-12-26): the shapes-only core, save/load, bake, commands, Vector UVs
-folder export, shared loss preflight, GUI export route, first-open Pixel/Vector
-chooser and live GUI Vector tools/UV preview are built. Validation,
+folder export, shared loss preflight, GUI export route with the Vector paint
+choice Baked UVs / Keep Poly Shapes, first-open Pixel/Vector chooser and live
+GUI Vector tools/UV preview are built. Validation,
 gradient/blend/coverage/bleed pixel tests, a focused headless egui route test
 (disabled hint, folder picker, shared loss warning) and headless egui tests for
 the chooser, Vector tools on the UV Editor and model viewport, shelf controls,
 shortcuts and UV preview now cover that path. Generator paint options are built for all 77 kinds: three labelled colours
 with recommended defaults, applicable patterns, Pixel/Vector paint on new
 faces, and Generator panel controls. Solid paints each face region flat;
-stripe and spot patterns paint smooth shapes that continue across faces in
-both Pixel (per-texel 2×2 antialiased 3D sampling) and Vector (clipped stripe
-bands and 32-sided round-spot polygons over opaque face colours). Core tests
-cover cross-face continuity, Pixel/Vector parity, flat solid faces and all 77
+patterned recipes (stripes, spots, checker, scales, waves and chevrons) paint
+smooth shapes that continue across faces in both Pixel (per-texel 4×4
+in-chart 3D sampling on the owning face triangle) and Vector (clipped stripe,
+wave and chevron bands, checker cells and 32-sided round-spot and scale
+polygons over opaque face colours). Core tests cover cross-face continuity,
+Pixel/Vector parity at
+full-chart and partial-chart border texels, flat solid faces and all 77
 high-poly kinds within the Vector shape limits; a command test checks appends
 keep old paint and match a standalone pattern. Without the paint option, an
 omitted mode still works on an Unset document. A live desktop Xvfb (1280x800,
@@ -172,7 +176,7 @@ the common format/version/container/units/resolution fields; it has no
   "channels": 6,
   "layers": 18,
   "units": "metres",
-  "app_version": "0.1.0",
+  "app_version": "0.1.1",
   "created": 0,
   "modified": 0
 }
@@ -379,13 +383,19 @@ and a pattern dropdown when the kind offers more than one pattern. Enabled
 paint needs a mode unless the document already has one; omitted colours and
 pattern use the recipe defaults. Paint goes to Base layer 0 of the new faces;
 existing faces and paint stay unchanged. Solid keeps one flat colour per face
-region. Stripes and spots use a shared 3D `PatternFrame` (generated shape
-coordinates, so placement does not shift the pattern) to paint smooth shapes
-across face edges. Pixel samples the pattern per texel with 2×2 subpixel
-antialiasing; Vector keeps opaque base polygons and adds editable clipped
-stripe-band and 32-sided round-spot polygons, with atomic shape addition so a
-shape limit leaves paint unchanged. Spots use a non-overlapping 3×3×3 grid
-(radius 0.34 of a cell, centres 0.36..0.64 inside each cell). With
+region. Patterned recipes (stripes, spots, checker, scales, waves and
+chevrons) use a shared 3D `PatternFrame` (generated shape coordinates, so
+placement does not shift the pattern) to paint smooth shapes across face
+edges. Pixel resolves the same 4×4 in-chart subpixel grid as Vector, each
+subsample on the face triangle that owns it, including partial-chart border
+texels; Vector keeps opaque base polygons and adds editable clipped stripe,
+wave and chevron bands, checker cells and 32-sided round-spot and scale
+polygons, with atomic shape addition so a shape limit leaves paint unchanged.
+Spots use a non-overlapping 3×3×3 grid (radius 0.34 of a cell, centres
+0.36..0.64 inside each cell); checker uses a 3×3×3 grid of alternating
+primary and secondary cells; scales use an 8×8×8 lattice of overlapping
+32-sided discs in the three recipe colours; waves and chevrons fold bands
+over a diagonal driver coordinate. With
 Paint colors on, the controls fit at 720x480 and in the 390x844 compact sheet:
 Auto random seed and Paint colors share a row, the three labelled colour wells
 fill one row of equal columns with labels above (the hit box matches the
@@ -765,13 +775,21 @@ CLI:
 - Reporting shape commands return `paint.shape.add` as `{"added": [...]}` and
   `paint.shape.pick` as `{"shape": ..., "channel": ..., "layer": ...}`.
 
-GUI flow: after the destination is picked, call the preflight. If there are
+GUI flow: the Export dialog has a Vector paint choice with `Baked UVs`
+(default) and `Keep Poly Shapes`. Baked UVs keeps Export GLB, Export OBJ and
+Export card enabled with baked PNG maps and disables Export Vector UVs with a
+hint. Keep Poly Shapes requires unwrapped Vector paint (disabled with a hint
+otherwise), disables Export GLB, Export OBJ and Export card with hints, and
+enables Export Vector UVs for the editable SVG polygon folder. The choice is remembered when the dialog is
+reopened. After the destination is picked, call the preflight. If there are
 items, show the format and every item with `Cancel` (default; Escape and
 backdrop cancel) and `Export anyway`. Only `Export anyway` runs the command with
 `confirm_loss: true`; Cancel leaves the destination untouched. Disabled Vector
 UVs export uses a hint. After a confirmed export, the status line names the
 written path and the lost item texts. All controls use `hover_hint` and fit
-720×480 and 390×844.
+1280×800, 720×480 and 390×844: the dialog narrows to the window, shrinks the
+previews and stacks the worst-angle check below them when space is narrow, and
+scrolls vertically if the window is too short.
 
 ## 7. Acceptance criteria
 
@@ -793,7 +811,18 @@ channel/layer switches and undo. It found and fixed a stale UV selection
 outline during live Select moves and after layer switches (selection now clears
 when the layer changes). The GUI Vector UVs export button is covered by a
 headless egui test for its disabled hint, folder picker and shared loss
-warning, but it has no visual check. Generator `paint_mode` validation is
+warning, and the Export dialog's Baked UVs / Keep Poly Shapes choice is covered
+by headless egui tests (default and disabled hints, exclusive button states,
+Keep Poly Shapes export writing layer SVGs without baked maps, Baked UVs
+restoring GLB export with embedded PNGs and disabling Vector UVs) and a
+compact fit test at 720×480 and 390×844 (including non-overlapping action
+buttons and the short-window scroll fallback). A live desktop Xvfb check at
+1280x800, 720x480 and 390x844 with the GL backend covered the Export dialog for
+both Vector paint choices; it found and fixed clipping (the fixed 580 px width
+overflowed 390×844 and the tall dialog overflowed 720×480). The dialog now
+sizes to the window, shrinks the previews, stacks the worst-angle check below
+them at narrow widths, and scrolls vertically if the window is still too
+short. Generator `paint_mode` validation is
 covered by `simp-tools` tests. Compact and browser visual checks from item 2
 remain deferred; item 7 (RX 550 and Bevy level checks) is deferred.
 

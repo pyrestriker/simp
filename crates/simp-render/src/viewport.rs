@@ -19,8 +19,9 @@ use crate::vector_base::VectorBaseShader;
 pub const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
-/// Grid extent in metres and spacing in metres.
+/// Grid extent in metres, edge fade start in metres and spacing in metres.
 const GRID_HALF: f32 = 10.0;
+const GRID_FADE_START: f32 = 8.0;
 const GRID_STEP: f32 = 0.5;
 
 const CLEAR: wgpu::Color = wgpu::Color {
@@ -90,7 +91,7 @@ struct Globals {
     model: [[f32; 4]; 4],
     light: [f32; 4],
     color: [f32; 4],
-    /// x = has_paint, y = height_view, z/w unused.
+    /// x = has_paint, y = height_view, z = grid fade start, w = grid half extent.
     params: [f32; 4],
 }
 
@@ -860,6 +861,50 @@ fn update_vector_region_textures(
     true
 }
 
+/// Clip a floor grid segment to the camera view frustum in clip space.
+///
+/// Vulkan/Lavapipe mis-rasterizes long `LineList` segments that need clipping
+/// (an endpoint behind the camera or far outside the view), which leaves holes
+/// and dense bands in the floor grid. Clipping the segments on the CPU keeps
+/// both endpoints inside the frustum before they reach the line rasterizer.
+fn clip_grid_line(view_proj: Mat4, a: [f32; 3], b: [f32; 3]) -> Option<[[f32; 3]; 2]> {
+    const DEPTH_EPS: f32 = 1.0e-4;
+    let ca = view_proj * Vec3::from(a).extend(1.0);
+    let cb = view_proj * Vec3::from(b).extend(1.0);
+    let delta = cb - ca;
+    // Each plane is f(t) = f0 + t * df >= 0 for t in 0..=1.
+    let planes = [
+        (ca.z - DEPTH_EPS, delta.z),
+        ((ca.w - ca.z) - DEPTH_EPS, delta.w - delta.z),
+        (ca.w + ca.x, delta.w + delta.x),
+        (ca.w - ca.x, delta.w - delta.x),
+        (ca.w + ca.y, delta.w + delta.y),
+        (ca.w - ca.y, delta.w - delta.y),
+    ];
+    let mut t0 = 0.0_f32;
+    let mut t1 = 1.0_f32;
+    for (f0, df) in planes {
+        if df.abs() < 1.0e-9 {
+            if f0 < 0.0 {
+                return None;
+            }
+        } else {
+            let t = -f0 / df;
+            if df > 0.0 {
+                t0 = t0.max(t);
+            } else {
+                t1 = t1.min(t);
+            }
+            if t0 > t1 {
+                return None;
+            }
+        }
+    }
+    let start = Vec3::from(a).lerp(Vec3::from(b), t0).to_array();
+    let end = Vec3::from(a).lerp(Vec3::from(b), t1).to_array();
+    Some([start, end])
+}
+
 /// Convert an sRGB colour to linear form for the sRGB target.
 fn linear_color(rgb: [u8; 3]) -> [f32; 4] {
     let channel = |byte: u8| {
@@ -914,8 +959,9 @@ pub struct Viewport {
     hair_indices: Option<wgpu::Buffer>,
     hair_index_count: u32,
     hair_color: [f32; 4],
+    grid_points: Vec<[f32; 3]>,
+    grid_clipped: Vec<[f32; 3]>,
     grid_vertices: wgpu::Buffer,
-    grid_vertex_count: u32,
 }
 
 impl Viewport {
@@ -960,11 +1006,12 @@ impl Viewport {
             &paint_sampler,
         );
 
-        let grid = grid_lines(GRID_HALF, GRID_STEP);
-        let grid_vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let grid_points = grid_lines(GRID_HALF, GRID_STEP);
+        let grid_vertices = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("grid vertices"),
-            contents: bytemuck::cast_slice(&grid),
-            usage: wgpu::BufferUsages::VERTEX,
+            size: (grid_points.len() * std::mem::size_of::<[f32; 3]>()) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
         });
 
         let (mesh_vertices, mesh_indices) = mesh_buffers(device, mesh, "mesh");
@@ -1265,7 +1312,8 @@ impl Viewport {
             hair_indices: None,
             hair_index_count: 0,
             hair_color: linear_color(simp_core::hair::DEFAULT_COLOR),
-            grid_vertex_count: grid.len() as u32,
+            grid_clipped: Vec::with_capacity(grid_points.len()),
+            grid_points,
             grid_vertices,
         }
     }
@@ -2059,10 +2107,9 @@ impl Viewport {
         }
 
         let light = LIGHT.normalize();
+        let view_proj = camera.view_projection(size[0] as f32 / size[1] as f32);
         let base = Globals {
-            view_proj: camera
-                .view_projection(size[0] as f32 / size[1] as f32)
-                .to_cols_array_2d(),
+            view_proj: view_proj.to_cols_array_2d(),
             model: Mat4::IDENTITY.to_cols_array_2d(),
             light: [light.x, light.y, light.z, 0.0],
             color: MESH_COLOR,
@@ -2091,11 +2138,27 @@ impl Viewport {
                 ..base
             }),
         );
+        self.grid_clipped.clear();
+        for pair in self.grid_points.as_chunks::<2>().0 {
+            if let Some(segment) = clip_grid_line(view_proj, pair[0], pair[1]) {
+                self.grid_clipped.extend_from_slice(&segment);
+            }
+        }
+        let grid_vertex_count = self.grid_clipped.len() as u32;
+        if !self.grid_clipped.is_empty() {
+            queue.write_buffer(
+                &self.grid_vertices,
+                0,
+                bytemuck::cast_slice(&self.grid_clipped),
+            );
+        }
         queue.write_buffer(
             &self.grid_uniform,
             0,
             bytemuck::bytes_of(&Globals {
                 color: GRID_COLOR,
+                // The line shader fades by square edge distance, not radius.
+                params: [0.0, 0.0, GRID_FADE_START, GRID_HALF],
                 ..base
             }),
         );
@@ -2131,7 +2194,7 @@ impl Viewport {
             pass.set_pipeline(&self.grid_pipeline);
             pass.set_bind_group(0, &self.grid_bind_group, &[]);
             pass.set_vertex_buffer(0, self.grid_vertices.slice(..));
-            pass.draw(0..self.grid_vertex_count, 0..1);
+            pass.draw(0..grid_vertex_count, 0..1);
 
             if let (Some(vertices), Some(indices)) = (&self.mesh_vertices, &self.mesh_indices) {
                 pass.set_pipeline(&self.mesh_pipeline);
@@ -2385,6 +2448,142 @@ mod tests {
         viewport.render(&device, &queue, &camera, Mat4::IDENTITY, [256, 256]);
         let (cleared, _) = bright(&viewport.read_pixels(&device, &queue));
         assert_eq!(cleared, 0, "empty ribbons hide the hair");
+    }
+
+    fn pixel_sum(pixels: &[u8], width: usize, x: usize, y: usize) -> i32 {
+        let at = (y * width + x) * 4;
+        i32::from(pixels[at]) + i32::from(pixels[at + 1]) + i32::from(pixels[at + 2])
+    }
+
+    fn project_pixel(camera: &OrbitCamera, world: Vec3, size: u32) -> (i32, i32) {
+        let ndc = camera
+            .project(world, 1.0)
+            .expect("grid point projects in front of the camera");
+        (
+            ((ndc.x * 0.5 + 0.5) * size as f32) as i32,
+            ((1.0 - ndc.y) * 0.5 * size as f32) as i32,
+        )
+    }
+
+    fn grid_brightness(
+        pixels: &[u8],
+        size: u32,
+        camera: &OrbitCamera,
+        background: i32,
+        world: Vec3,
+    ) -> i32 {
+        let (cx, cy) = project_pixel(camera, world, size);
+        let mut best = 0i32;
+        for dy in -3..=3 {
+            for dx in -3..=3 {
+                let x = (cx + dx).clamp(0, size as i32 - 1) as usize;
+                let y = (cy + dy).clamp(0, size as i32 - 1) as usize;
+                best = best.max(pixel_sum(pixels, size as usize, x, y));
+            }
+        }
+        best - background
+    }
+
+    #[test]
+    fn clipped_grid_lines_stay_inside_frustum() {
+        let view_proj = OrbitCamera::default().view_projection(16.0 / 9.0);
+        let inside = clip_grid_line(view_proj, [-0.5, 0.0, 0.0], [0.5, 0.0, 0.0])
+            .expect("a segment near the target is visible");
+        assert!((inside[0][0] + 0.5).abs() < 1.0e-6);
+        assert!((inside[1][0] - 0.5).abs() < 1.0e-6);
+
+        let clipped = clip_grid_line(view_proj, [-10.0, 0.0, 0.0], [10.0, 0.0, 0.0])
+            .expect("the center grid line crosses the view");
+        for point in clipped {
+            let clip = view_proj * Vec3::from(point).extend(1.0);
+            assert!(clip.w > 0.0, "clipped point is behind the camera: {clip:?}");
+            assert!(clip.z >= 0.0 && clip.z <= clip.w + 1.0e-3);
+            assert!(clip.x.abs() <= clip.w + 1.0e-3);
+            assert!(clip.y.abs() <= clip.w + 1.0e-3);
+        }
+        assert!(
+            clip_grid_line(view_proj, [5.0, 0.0, 9.0], [9.0, 0.0, 9.0]).is_none(),
+            "segments wholly behind the camera are dropped"
+        );
+    }
+
+    #[test]
+    fn grid_is_visible_across_the_floor_with_default_camera() {
+        let _gpu = crate::gpu_test_guard();
+        let Some((device, queue)) = headless_device() else {
+            eprintln!("skipped: no wgpu adapter");
+            return;
+        };
+        let mut viewport = Viewport::new(&device, &TriMesh::default());
+        let camera = OrbitCamera::default();
+        let size = 320u32;
+        viewport.render(&device, &queue, &camera, Mat4::IDENTITY, [size, size]);
+        let pixels = viewport.read_pixels(&device, &queue);
+        let bytes: &[u8] = &pixels;
+        let background = (0..size as usize)
+            .flat_map(|y| (0..size as usize).map(move |x| pixel_sum(bytes, size as usize, x, y)))
+            .min()
+            .expect("the frame has pixels");
+        for point in [
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(0.5, 0.0, 0.0),
+            Vec3::new(0.0, 0.0, 0.5),
+            Vec3::new(-0.5, 0.0, 0.5),
+        ] {
+            let value = grid_brightness(&pixels, size, &camera, background, point);
+            assert!(
+                value > 15,
+                "floor grid is missing at {point:?} with the default camera: {value}"
+            );
+        }
+    }
+
+    #[test]
+    fn grid_fade_follows_square_edge_not_circle() {
+        let _gpu = crate::gpu_test_guard();
+        let Some((device, queue)) = headless_device() else {
+            eprintln!("skipped: no wgpu adapter");
+            return;
+        };
+        let mut viewport = Viewport::new(&device, &TriMesh::default());
+        let camera = OrbitCamera {
+            target: Vec3::ZERO,
+            distance: 30.0,
+            yaw: 0.0,
+            pitch: 1.55,
+            ..OrbitCamera::default()
+        };
+        let size = 192u32;
+        viewport.render(&device, &queue, &camera, Mat4::IDENTITY, [size, size]);
+        let pixels = viewport.read_pixels(&device, &queue);
+        let background = pixel_sum(&pixels, size as usize, 2, 2);
+        let brightness = |world: Vec3| grid_brightness(&pixels, size, &camera, background, world);
+        // Both points sit on grid line intersections with the same square
+        // edge distance (9 m), so a square fade gives them equal visibility.
+        let edge = brightness(Vec3::new(9.0, 0.0, 0.0));
+        let corner = brightness(Vec3::new(9.0, 0.0, 9.0));
+        assert!(edge > 15, "the grid line near the edge is missing: {edge}");
+        assert!(
+            corner > 15,
+            "the grid corner faded out early like a radial fade: {corner} vs edge {edge}"
+        );
+        assert!(
+            corner * 2 >= edge && edge * 2 >= corner,
+            "square corners and edges should fade together: corner {corner} vs edge {edge}"
+        );
+        // The fade must reach zero at the 10 m boundary, not stop early or
+        // leave the edge line visible.
+        let (bx, by) = project_pixel(&camera, Vec3::new(10.0, 0.0, 0.25), size);
+        let boundary = pixel_sum(
+            &pixels,
+            size as usize,
+            bx.clamp(0, size as i32 - 1) as usize,
+            by.clamp(0, size as i32 - 1) as usize,
+        ) - background;
+        assert!(
+            boundary <= 3,
+            "the grid line should be transparent at the 10 m edge: {boundary}"
+        );
     }
 
     #[test]
@@ -3975,8 +4174,8 @@ mod tests {
             return;
         }
         let parts = simp_core::io::DocFile::load_with_paint_and_rig(&path).expect("load cthulhu");
-        let mesh = parts.0.to_triangles();
-        let paint = parts.5;
+        let mesh = parts.mesh.to_triangles();
+        let paint = parts.paint;
         assert!(paint.is_unwrapped_vector());
         let res = paint.resolution();
         let res_us = res as usize;

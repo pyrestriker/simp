@@ -27,8 +27,9 @@ GUI, the command line, JSON scripts and AI agents use the same code path.
 - **Cloth:** convert an open shell to cloth and let it settle.
 - **Exports:** GLB, OBJ + MTL with baked paint maps and hair ribbons, a
   shader-driven imposter card (WGSL and WESL, with a Bevy 0.20 example), and
-  Vector UVs as SVG. All exports share a loss preflight that asks for
-  confirmation before data is lost.
+  Vector UVs as SVG. The Export dialog offers Vector paint as Baked UVs (GLB,
+  OBJ and card) or Keep Poly Shapes (Vector UVs SVG folder). All exports share
+  a loss preflight that asks for confirmation before data is lost.
 - **Automation:** the `simp` CLI (`cmd`, `run`, `check`, `shot`, `docs`,
   `mcp`), generated AI docs in `docs/ai/`, an MCP server, and a portable Agent
   Plugins package in `plugins/simp/`.
@@ -40,7 +41,7 @@ GUI, the command line, JSON scripts and AI agents use the same code path.
 
 ## Status
 
-SIMP is version 0.1.0 and a work in progress. Linux is the main desktop
+SIMP is version 0.1.1 and a work in progress. Linux is the main desktop
 platform. The portable Windows x86_64 EXE builds from Linux and was tested
 under Wine; it has not been tested on physical Windows hardware yet. Rigging,
 weights, pose and timeline editing work, but GLB skin and animation clip
@@ -70,8 +71,8 @@ Some viewport tests use the GPU. They pass reliably one at a time.
 
 ### Windows EXE
 
-The portable x86_64 Windows EXE is `SIMP-0.1.0-windows-x86_64.exe`. Download
-it from the [v0.1.0 release](https://github.com/pyrestriker/simp/releases/tag/v0.1.0).
+The portable x86_64 Windows EXE is `SIMP-0.1.1-windows-x86_64.exe`. Download
+it from the [v0.1.1 release](https://github.com/pyrestriker/simp/releases/tag/v0.1.1).
 It is one console program for 64-bit Windows with the static MSVC CRT, so it
 needs no Visual C++ Redistributable and no installer. Put it in any folder.
 Start it without a subcommand to open the editor window.
@@ -79,16 +80,16 @@ Start it without a subcommand to open the editor window.
 Run it from Windows PowerShell:
 
 ```powershell
-.\SIMP-0.1.0-windows-x86_64.exe --version
-.\SIMP-0.1.0-windows-x86_64.exe --open model.simp
-.\SIMP-0.1.0-windows-x86_64.exe cmd mesh.add_primitive '{"primitive":"cube"}'
-.\SIMP-0.1.0-windows-x86_64.exe shot model.simp --out shot.png
+.\SIMP-0.1.1-windows-x86_64.exe --version
+.\SIMP-0.1.1-windows-x86_64.exe --open model.simp
+.\SIMP-0.1.1-windows-x86_64.exe cmd mesh.add_primitive '{"primitive":"cube"}'
+.\SIMP-0.1.1-windows-x86_64.exe shot model.simp --out shot.png
 ```
 
 In Command Prompt, escape the inner JSON quotes with backslashes:
 
 ```bat
-SIMP-0.1.0-windows-x86_64.exe cmd mesh.add_primitive "{\"primitive\":\"cube\"}"
+SIMP-0.1.1-windows-x86_64.exe cmd mesh.add_primitive "{\"primitive\":\"cube\"}"
 ```
 
 Settings are saved in `%APPDATA%\simp\settings.json` (fallback
@@ -100,18 +101,18 @@ The `cmd`, `run`, `docs`, `check`, `mcp` and `shot` subcommands match the
 Linux build. The stdio MCP server works the same way:
 
 ```powershell
-'{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | .\SIMP-0.1.0-windows-x86_64.exe mcp
+'{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | .\SIMP-0.1.1-windows-x86_64.exe mcp
 ```
 
 ```bat
-echo {"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}| SIMP-0.1.0-windows-x86_64.exe mcp
+echo {"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}| SIMP-0.1.1-windows-x86_64.exe mcp
 ```
 
 The agent plugin in `plugins/simp/` expects a bare `simp` command on `PATH`.
 Copy or rename the EXE to `simp.exe` in a folder on `PATH` to use it.
 
 Verify the download with
-`certutil -hashfile SIMP-0.1.0-windows-x86_64.exe SHA256` and compare the
+`certutil -hashfile SIMP-0.1.1-windows-x86_64.exe SHA256` and compare the
 result with the SHA-256 checksum in the release notes.
 
 To build the EXE from x86_64 Linux:
@@ -120,7 +121,7 @@ To build the EXE from x86_64 Linux:
 ./packaging/build-windows.sh
 ```
 
-The script writes `dist/SIMP-0.1.0-windows-x86_64.exe`, its `.sha256` checksum
+The script writes `dist/SIMP-0.1.1-windows-x86_64.exe`, its `.sha256` checksum
 and `dist/README-windows.md`. It needs the Rust MSVC target, `cargo-xwin` and
 the LLVM Clang tools (`clang`, `lld-link`, `llvm-lib` and `llvm-rc`); the
 script installs the target and `cargo-xwin` when they are missing.
@@ -137,7 +138,7 @@ test recipe and the full test list.
 ./packaging/build-appimage.sh
 ```
 
-The script writes `dist/SIMP-0.1.0-x86_64.AppImage` and its `.sha256` file. It
+The script writes `dist/SIMP-0.1.1-x86_64.AppImage` and its `.sha256` file. It
 downloads the AppImage tools on the first run. See `packaging/README.md` for
 run notes, checks and MCP examples.
 

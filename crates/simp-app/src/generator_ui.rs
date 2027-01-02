@@ -802,10 +802,20 @@ fn generator_controls(
                         .selected_text(state.paint_pattern.label())
                         .show_ui(ui, |ui| {
                             for &pattern in spec.patterns {
-                                let hint = format!(
-                                    "Use {} marks with the secondary and accent colours on the generated shape.",
-                                    pattern.label().to_lowercase()
-                                );
+                                let hint = match pattern {
+                                    GeneratorPattern::Solid => {
+                                        "Paint the whole generated shape with the recipe's face colours."
+                                            .to_string()
+                                    }
+                                    GeneratorPattern::Checker => {
+                                        "Use checker cells with the secondary colour on the generated shape."
+                                            .to_string()
+                                    }
+                                    _ => format!(
+                                        "Use {} marks with the secondary and accent colours on the generated shape.",
+                                        pattern.label().to_lowercase()
+                                    ),
+                                };
                                 let response = menu_hint(
                                     ui.selectable_value(
                                         &mut state.paint_pattern,

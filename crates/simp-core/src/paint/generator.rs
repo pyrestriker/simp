@@ -1,16 +1,14 @@
 //! Paint generator recipes onto a Pixel or Vector paint state.
 //!
-//! Solid recipes keep one flat colour per face region. Stripe and spot
-//! patterns evaluate one continuous 3D pattern frame, so their shapes run
-//! across face edges instead of stopping at each face.
+//! Solid recipes keep one flat colour per face region. Patterned recipes
+//! evaluate one continuous 3D pattern frame, so stripes, spots, checker
+//! cells, overlapping scales, waves and chevrons run across face edges
+//! instead of stopping at each face.
 
 use super::*;
 use crate::mesh::generate::{GENERATOR_COLOR_COUNT, GeneratorPattern, paint_spec};
 use crate::mesh::{FaceId, Mesh, triangulate};
 
-/// Subpixel sample offsets in pixel units for antialiased Pixel patterns.
-const PIXEL_PATTERN_SAMPLES: [(f32, f32); 4] =
-    [(-0.25, -0.25), (0.25, -0.25), (-0.25, 0.25), (0.25, 0.25)];
 /// Sides of the polygon that approximates a round spot in Vector mode.
 const SPOT_SIDES: usize = 32;
 /// Smallest Vector polygon area in UV units; smaller slivers are skipped.
@@ -28,6 +26,26 @@ const SPOT_RADIUS: f32 = 0.34;
 /// overlapping (two radii are 0.68) and keeps each spot inside its cell.
 const SPOT_CENTER_MARGIN: f32 = 0.36;
 const SPOT_CENTER_SPAN: f32 = 0.28;
+/// Grid cells per normalized axis for the checker pattern.
+const CHECKER_CELLS: f32 = 3.0;
+/// Grid cells per normalized axis for the scale pattern.
+const SCALE_GRID: f32 = 8.0;
+/// Scale radius in grid-cell units. Neighbouring spheres overlap, so the
+/// scales layer like fish scales or roof shingles, with the primary colour
+/// showing in the gaps between them.
+const SCALE_RADIUS: f32 = 0.62;
+/// Bands across the shape for the folded wave and chevron patterns.
+const FOLD_BANDS: f32 = 5.0;
+/// Linear base coordinate for folded bands, mostly vertical.
+const FOLD_BASE_WEIGHTS: Vec3 = Vec3::new(0.15, 0.72, 0.13);
+/// Linear driver coordinate for folded bands, mostly across the shape.
+const FOLD_DRIVER_WEIGHTS: Vec3 = Vec3::new(0.72, 0.0, 0.28);
+/// Chevron bend in band units between the seam and the shape edge.
+const CHEVRON_BEND: f32 = 4.0;
+/// Triangle-wave ripple count across the driver coordinate.
+const WAVE_COUNT: f32 = 2.0;
+/// Wave ripple amplitude in band units.
+const WAVE_AMPLITUDE: f32 = 0.65;
 
 type UvTriangle = [[f32; 2]; 3];
 type PositionTriangle = [Vec3; 3];
@@ -55,6 +73,44 @@ fn face_triangles(
             ([points[a], points[b], points[c]], [uvs[a], uvs[b], uvs[c]])
         })
         .collect()
+}
+
+fn add_rgb(sum: &mut [u32; 3], rgb: [u8; 3]) {
+    for (slot, &value) in rgb.iter().enumerate() {
+        sum[slot] += value as u32;
+    }
+}
+
+/// Mean of `samples` colour sums, rounded half up like Vector paint.
+fn average_rgb(sum: [u32; 3], samples: u32) -> [u8; 3] {
+    let half = samples / 2;
+    [
+        ((sum[0] + half) / samples) as u8,
+        ((sum[1] + half) / samples) as u8,
+        ((sum[2] + half) / samples) as u8,
+    ]
+}
+
+/// 3D point at `sample` when the UV sample lies strictly inside the triangle,
+/// so a sample on a shared face edge belongs to no face.
+fn inside_face_point(
+    positions: &PositionTriangle,
+    uvs: &UvTriangle,
+    sample: [f32; 2],
+) -> Option<Vec3> {
+    let [a, b, c] = *uvs;
+    let denom = edge2(a, b, c);
+    if denom.abs() < 1e-12 {
+        return None;
+    }
+    let s0 = edge2(b, c, sample) / denom;
+    let s1 = edge2(c, a, sample) / denom;
+    let s2 = 1.0 - s0 - s1;
+    if s0 > 1e-5 && s1 > 1e-5 && s2 > 1e-5 {
+        Some(positions[0] * s0 + positions[1] * s1 + positions[2] * s2)
+    } else {
+        None
+    }
 }
 
 fn polygon_shape(points: Vec<[f32; 2]>, color: [u8; 3]) -> ShapeInput {
@@ -158,6 +214,118 @@ fn clip_tracked(poly: &mut Vec<(Vec2, f32)>, limit: f32, keep_above: bool) -> bo
     poly.len() >= 3
 }
 
+/// One clipped polygon corner with its chart UV and normalized shape
+/// position. The normalized position is linear across a face triangle, so
+/// clipping a tracked scalar interpolates all three fields the same way.
+#[derive(Clone, Copy)]
+struct ClipVertex {
+    uv: Vec2,
+    point: Vec3,
+}
+
+/// Clip a UV polygon whose corners carry normalized shape positions against
+/// `track(point) >= limit` or `track(point) <= limit`, where `track` is linear
+/// on the polygon. Returns false when fewer than three corners remain.
+fn clip_vertices(
+    poly: &mut Vec<ClipVertex>,
+    track: &dyn Fn(Vec3) -> f32,
+    limit: f32,
+    keep_above: bool,
+) -> bool {
+    if poly.len() < 3 {
+        return false;
+    }
+    let inside = |value: f32| {
+        if keep_above {
+            value >= limit
+        } else {
+            value <= limit
+        }
+    };
+    let mut out = Vec::with_capacity(poly.len() + 1);
+    for index in 0..poly.len() {
+        let a = poly[index];
+        let b = poly[(index + 1) % poly.len()];
+        let sa = track(a.point);
+        let sb = track(b.point);
+        let inside_a = inside(sa);
+        let inside_b = inside(sb);
+        if inside_a {
+            out.push(a);
+        }
+        if inside_a != inside_b {
+            let span = sb - sa;
+            if span.abs() > 1e-12 {
+                let t = ((limit - sa) / span).clamp(0.0, 1.0);
+                out.push(ClipVertex {
+                    uv: a.uv + (b.uv - a.uv) * t,
+                    point: a.point + (b.point - a.point) * t,
+                });
+            }
+        }
+    }
+    *poly = out;
+    poly.len() >= 3
+}
+
+/// Triangle corners with chart UVs and normalized shape positions.
+fn triangle_vertices(
+    frame: &PatternFrame,
+    positions: &PositionTriangle,
+    uvs: &UvTriangle,
+) -> Vec<ClipVertex> {
+    (0..3)
+        .map(|index| ClipVertex {
+            uv: Vec2::from_array(uvs[index]),
+            point: frame.normalized(positions[index]),
+        })
+        .collect()
+}
+
+/// Add one polygon piece per band of a linear band coordinate. Primary bands
+/// are skipped because the primary face polygon stays underneath as an opaque
+/// base for antialiased pattern edges.
+fn append_vertex_bands(
+    poly: &[ClipVertex],
+    track: &dyn Fn(Vec3) -> f32,
+    frame: &PatternFrame,
+    primary: [u8; 3],
+    inputs: &mut Vec<ShapeInput>,
+) {
+    let mut min = f32::INFINITY;
+    let mut max = f32::NEG_INFINITY;
+    for vertex in poly {
+        let value = track(vertex.point);
+        min = min.min(value);
+        max = max.max(value);
+    }
+    if !min.is_finite() || !max.is_finite() {
+        return;
+    }
+    let first = min.floor() as i32;
+    let last = max.floor() as i32;
+    for band in first..=last {
+        let color = frame.stripe_color(band);
+        if color == primary {
+            continue;
+        }
+        let mut piece = poly.to_vec();
+        if !clip_vertices(&mut piece, track, band as f32, true) {
+            continue;
+        }
+        if !clip_vertices(&mut piece, track, band as f32 + 1.0, false) {
+            continue;
+        }
+        let points: Vec<[f32; 2]> = piece
+            .iter()
+            .map(|vertex| [vertex.uv.x, vertex.uv.y])
+            .collect();
+        if let Some(points) = clean_polygon(points) {
+            inputs.push(polygon_shape(points, color));
+        }
+    }
+}
+
 /// Clip one 3D face triangle to each stripe band and map the pieces to UV.
 /// Primary-coloured bands are skipped because the primary face polygon stays
 /// underneath as an opaque base for antialiased pattern edges.
@@ -168,30 +336,14 @@ fn append_stripe_triangles(
     primary: [u8; 3],
     inputs: &mut Vec<ShapeInput>,
 ) {
-    let values = positions.map(|point| frame.stripe_coordinate(frame.normalized(point)));
-    let min = values[0].min(values[1]).min(values[2]);
-    let max = values[0].max(values[1]).max(values[2]);
-    let first = min.floor() as i32;
-    let last = max.floor() as i32;
-    for band in first..=last {
-        let color = frame.stripe_color(band);
-        if color == primary {
-            continue;
-        }
-        let mut poly: Vec<(Vec2, f32)> = (0..3)
-            .map(|index| (Vec2::from_array(uvs[index]), values[index]))
-            .collect();
-        if !clip_tracked(&mut poly, band as f32, true) {
-            continue;
-        }
-        if !clip_tracked(&mut poly, band as f32 + 1.0, false) {
-            continue;
-        }
-        let points: Vec<[f32; 2]> = poly.iter().map(|(uv, _)| [uv.x, uv.y]).collect();
-        if let Some(points) = clean_polygon(points) {
-            inputs.push(polygon_shape(points, color));
-        }
-    }
+    let poly = triangle_vertices(frame, positions, uvs);
+    append_vertex_bands(
+        &poly,
+        &|point| frame.stripe_coordinate(point),
+        frame,
+        primary,
+        inputs,
+    );
 }
 
 /// Intersect one 3D face triangle with one round spot and map it to UV.
@@ -295,6 +447,174 @@ fn append_spot_triangles(
                 }
             }
         }
+    }
+}
+
+/// Clip a convex polygon to one cell slab of a checker grid axis. The polygon
+/// must start inside the grid bounds.
+fn clip_checker_axis(poly: &mut Vec<ClipVertex>, axis: usize, cell: i32) -> bool {
+    let track = |point: Vec3| {
+        (match axis {
+            0 => point.x,
+            1 => point.y,
+            _ => point.z,
+        }) * CHECKER_CELLS
+    };
+    clip_vertices(poly, &track, cell as f32, true)
+        && clip_vertices(poly, &track, cell as f32 + 1.0, false)
+}
+
+/// Clip one face triangle to each cell box of the 3D checker grid and map the
+/// non-primary cells to UV. Cells outside the triangle are dropped by the
+/// clipping, so only the grid boxes under the triangle bounds are tested.
+fn append_checker_triangles(
+    frame: &PatternFrame,
+    positions: &PositionTriangle,
+    uvs: &UvTriangle,
+    primary: [u8; 3],
+    inputs: &mut Vec<ShapeInput>,
+) {
+    let poly = triangle_vertices(frame, positions, uvs);
+    let first_point = poly[0].point;
+    let (min, max) = poly
+        .iter()
+        .fold((first_point, first_point), |(min, max), vertex| {
+            (min.min(vertex.point), max.max(vertex.point))
+        });
+    // Faces can lie exactly on normalized 1.0; clamp to the grid so the
+    // out-of-range cell beyond that boundary never colours a whole face.
+    let grid = CHECKER_CELLS as i32;
+    let first = floor_cell(min * CHECKER_CELLS).map(|cell| cell.clamp(0, grid - 1));
+    let last = floor_cell(max * CHECKER_CELLS).map(|cell| cell.clamp(0, grid - 1));
+    for x in first[0]..=last[0] {
+        for y in first[1]..=last[1] {
+            for z in first[2]..=last[2] {
+                let color = frame.checker_color([x, y, z]);
+                if color == primary {
+                    continue;
+                }
+                let mut piece = poly.clone();
+                if !clip_checker_axis(&mut piece, 0, x)
+                    || !clip_checker_axis(&mut piece, 1, y)
+                    || !clip_checker_axis(&mut piece, 2, z)
+                {
+                    continue;
+                }
+                let points: Vec<[f32; 2]> = piece
+                    .iter()
+                    .map(|vertex| [vertex.uv.x, vertex.uv.y])
+                    .collect();
+                if let Some(points) = clean_polygon(points) {
+                    inputs.push(polygon_shape(points, color));
+                }
+            }
+        }
+    }
+}
+
+/// Add overlapping round scale polygons for one primary face triangle. Each
+/// sphere is clipped to the face triangle and mapped to UV like a spot, but
+/// neighbouring spheres overlap and use three alternating colours.
+fn append_scales_triangles(
+    frame: &PatternFrame,
+    positions: &PositionTriangle,
+    uvs: &UvTriangle,
+    primary: [u8; 3],
+    inputs: &mut Vec<ShapeInput>,
+) {
+    let normalized = positions.map(|point| frame.normalized(point));
+    let min = normalized[0].min(normalized[1]).min(normalized[2]);
+    let max = normalized[0].max(normalized[1]).max(normalized[2]);
+    let (first, last) = frame.scale_cells(min, max);
+    let radius = frame.scale_radius();
+    for x in first[0]..=last[0] {
+        for y in first[1]..=last[1] {
+            for z in first[2]..=last[2] {
+                let (center, color) = frame.scale_at([x, y, z]);
+                if color == primary {
+                    continue;
+                }
+                if let Some(points) = clip_spot_to_triangle(&normalized, uvs, center, radius) {
+                    inputs.push(polygon_shape(points, color));
+                }
+            }
+        }
+    }
+}
+
+/// Add folded band polygons for one primary face triangle. Within each wave
+/// slab the band coordinate is linear, so every band is clipped as a convex
+/// polygon and mapped to UV with the common band helper.
+fn append_waves_triangles(
+    frame: &PatternFrame,
+    positions: &PositionTriangle,
+    uvs: &UvTriangle,
+    primary: [u8; 3],
+    inputs: &mut Vec<ShapeInput>,
+) {
+    let poly = triangle_vertices(frame, positions, uvs);
+    let mut min_phase = f32::INFINITY;
+    let mut max_phase = f32::NEG_INFINITY;
+    for vertex in &poly {
+        let phase = frame.wave_phase(vertex.point);
+        min_phase = min_phase.min(phase);
+        max_phase = max_phase.max(phase);
+    }
+    if !min_phase.is_finite() || !max_phase.is_finite() {
+        return;
+    }
+    let slab_count = (WAVE_COUNT * 2.0) as i32;
+    let first = ((min_phase * 2.0).floor() as i32).clamp(0, slab_count - 1);
+    let last = ((max_phase * 2.0).floor() as i32).clamp(0, slab_count - 1);
+    for slab in first..=last {
+        let mut piece = poly.clone();
+        let start = slab as f32 * 0.5;
+        if !clip_vertices(
+            &mut piece,
+            &|point: Vec3| frame.wave_phase(point),
+            start,
+            true,
+        ) {
+            continue;
+        }
+        if !clip_vertices(
+            &mut piece,
+            &|point: Vec3| frame.wave_phase(point),
+            start + 0.5,
+            false,
+        ) {
+            continue;
+        }
+        append_vertex_bands(
+            &piece,
+            &|point: Vec3| frame.wave_coordinate(point),
+            frame,
+            primary,
+            inputs,
+        );
+    }
+}
+
+/// Split one face triangle at the chevron seam, then clip each linear side to
+/// its bands. The two sides meet at the seam with the same band coordinate.
+fn append_chevrons_triangles(
+    frame: &PatternFrame,
+    positions: &PositionTriangle,
+    uvs: &UvTriangle,
+    primary: [u8; 3],
+    inputs: &mut Vec<ShapeInput>,
+) {
+    let poly = triangle_vertices(frame, positions, uvs);
+    let seam = |point: Vec3| frame.fold_driver(point) - 0.5;
+    for sign in [1.0f32, -1.0] {
+        let mut piece = poly.clone();
+        if !clip_vertices(&mut piece, &seam, 0.0, sign > 0.0) {
+            continue;
+        }
+        let track = |point: Vec3| {
+            frame.fold_base(point) + CHEVRON_BEND * sign * (frame.fold_driver(point) - 0.5)
+        };
+        append_vertex_bands(&piece, &track, frame, primary, inputs);
     }
 }
 
@@ -426,6 +746,78 @@ impl PatternFrame {
         (center / SPOT_GRID, color)
     }
 
+    fn checker_color(&self, cell: [i32; 3]) -> [u8; 3] {
+        if (cell[0] + cell[1] + cell[2]).rem_euclid(2) == 0 {
+            self.colors[0]
+        } else {
+            self.colors[1]
+        }
+    }
+
+    fn scale_cells(&self, min: Vec3, max: Vec3) -> ([i32; 3], [i32; 3]) {
+        let low = (min * SCALE_GRID - Vec3::splat(SCALE_RADIUS + 0.5)).ceil();
+        let high = (max * SCALE_GRID + Vec3::splat(SCALE_RADIUS - 0.5)).floor();
+        (floor_cell(low), floor_cell(high))
+    }
+
+    fn scale_radius(&self) -> f32 {
+        SCALE_RADIUS / SCALE_GRID
+    }
+
+    /// Scale centre in normalized shape coordinates and its recipe colour.
+    fn scale_at(&self, cell: [i32; 3]) -> (Vec3, [u8; 3]) {
+        let center = (Vec3::new(cell[0] as f32, cell[1] as f32, cell[2] as f32) + Vec3::splat(0.5))
+            / SCALE_GRID;
+        let color = match (cell[0] + cell[1] + cell[2]).rem_euclid(3) {
+            0 => self.colors[1],
+            1 => self.colors[2],
+            _ => self.colors[0],
+        };
+        (center, color)
+    }
+
+    /// Topmost non-primary scale at a point. Cells are visited in the same
+    /// ascending order as the Vector overlay so both modes agree on overlaps.
+    fn scale_at_point(&self, normalized: Vec3) -> [u8; 3] {
+        let low = normalized * SCALE_GRID - Vec3::splat(SCALE_RADIUS + 0.5);
+        let high = normalized * SCALE_GRID + Vec3::splat(SCALE_RADIUS - 0.5);
+        let first = floor_cell(low.ceil());
+        let last = floor_cell(high.floor());
+        let radius = self.scale_radius();
+        let mut color = self.colors[0];
+        for x in first[0]..=last[0] {
+            for y in first[1]..=last[1] {
+                for z in first[2]..=last[2] {
+                    let (center, cell_color) = self.scale_at([x, y, z]);
+                    if cell_color != self.colors[0] && (normalized - center).length() <= radius {
+                        color = cell_color;
+                    }
+                }
+            }
+        }
+        color
+    }
+
+    fn fold_base(&self, normalized: Vec3) -> f32 {
+        normalized.dot(FOLD_BASE_WEIGHTS) * FOLD_BANDS
+    }
+
+    fn fold_driver(&self, normalized: Vec3) -> f32 {
+        normalized.dot(FOLD_DRIVER_WEIGHTS)
+    }
+
+    fn chevron_coordinate(&self, normalized: Vec3) -> f32 {
+        self.fold_base(normalized) + CHEVRON_BEND * (self.fold_driver(normalized) - 0.5).abs()
+    }
+
+    fn wave_phase(&self, normalized: Vec3) -> f32 {
+        self.fold_driver(normalized) * WAVE_COUNT
+    }
+
+    fn wave_coordinate(&self, normalized: Vec3) -> f32 {
+        self.fold_base(normalized) + WAVE_AMPLITUDE * triangle_wave(self.wave_phase(normalized))
+    }
+
     /// Pattern colour for a primary-region point at a 3D shape position.
     fn primary_color_at(&self, point: Vec3) -> [u8; 3] {
         let normalized = self.normalized(point);
@@ -443,6 +835,24 @@ impl PatternFrame {
                 } else {
                     self.colors[0]
                 }
+            }
+            GeneratorPattern::Checker => {
+                let grid = CHECKER_CELLS as i32;
+                let cell = [
+                    ((normalized.x * CHECKER_CELLS).floor() as i32).clamp(0, grid - 1),
+                    ((normalized.y * CHECKER_CELLS).floor() as i32).clamp(0, grid - 1),
+                    ((normalized.z * CHECKER_CELLS).floor() as i32).clamp(0, grid - 1),
+                ];
+                self.checker_color(cell)
+            }
+            GeneratorPattern::Scales => self.scale_at_point(normalized),
+            GeneratorPattern::Waves => {
+                let band = self.wave_coordinate(normalized).floor() as i32;
+                self.stripe_color(band)
+            }
+            GeneratorPattern::Chevrons => {
+                let band = self.chevron_coordinate(normalized).floor() as i32;
+                self.stripe_color(band)
             }
         }
     }
@@ -464,16 +874,33 @@ fn spot_cell(scaled: Vec3) -> [i32; 3] {
     ]
 }
 
+fn floor_cell(scaled: Vec3) -> [i32; 3] {
+    [
+        scaled.x.floor() as i32,
+        scaled.y.floor() as i32,
+        scaled.z.floor() as i32,
+    ]
+}
+
+/// Continuous triangle wave in -1..=1 with period 1.
+fn triangle_wave(phase: f32) -> f32 {
+    let fraction = phase - phase.floor();
+    if fraction < 0.5 {
+        4.0 * fraction - 1.0
+    } else {
+        3.0 - 4.0 * fraction
+    }
+}
+
 impl Paint {
     /// Paint a generator recipe onto faces starting at `face_start`.
     ///
     /// `mesh` is the generated shape in its own coordinates; `face_start` maps
     /// its faces into this paint's UV layout. The paint state must be unwrapped
-    /// and active. Solid recipes paint each face region flat. Stripe and spot
-    /// patterns sample the shared 3D pattern across face edges: Pixel mode
-    /// rasterizes the pattern per texel with antialiasing, and Vector mode adds
-    /// clipped stripe or round-spot polygons. Existing paint on earlier faces
-    /// stays unchanged.
+    /// and active. Solid recipes paint each face region flat. Patterned recipes
+    /// sample the shared 3D pattern across face edges: Pixel mode rasterizes
+    /// the pattern per texel with antialiasing, and Vector mode adds clipped
+    /// pattern polygons. Existing paint on earlier faces stays unchanged.
     pub fn paint_generator_faces(
         &mut self,
         mesh: &Mesh,
@@ -524,6 +951,10 @@ impl Paint {
         let append_pattern: Option<PatternOverlay> = match frame.pattern() {
             GeneratorPattern::Stripes => Some(append_stripe_triangles as PatternOverlay),
             GeneratorPattern::Spots => Some(append_spot_triangles),
+            GeneratorPattern::Checker => Some(append_checker_triangles),
+            GeneratorPattern::Scales => Some(append_scales_triangles),
+            GeneratorPattern::Waves => Some(append_waves_triangles),
+            GeneratorPattern::Chevrons => Some(append_chevrons_triangles),
             GeneratorPattern::Solid => None,
         };
         if let Some(append_pattern) = append_pattern {
@@ -554,35 +985,54 @@ impl Paint {
         let resolution = self.resolution;
         let res = resolution as usize;
         let res_f = resolution as f32;
+        let colors = frame.colors();
+        let patterned = frame.pattern() != GeneratorPattern::Solid;
+        // Partial-chart border texels need the in-chart sample mask; solid
+        // paint uses one flat colour per face and skips this work.
+        let chart_masks = if patterned {
+            self.coverage_with_samples(resolution)?.1
+        } else {
+            Default::default()
+        };
         let faces = &self.uv.faces[face_start..face_start + face_count];
+        let face_tris: Vec<(u8, Vec<(PositionTriangle, UvTriangle)>)> = faces
+            .iter()
+            .enumerate()
+            .map(|(offset, face_uv)| (frame.base(offset), face_triangles(mesh, offset, face_uv)))
+            .collect();
         let coverage = &self.coverage;
         let layer = &mut self.channels[Channel::Base.index()].layers[0];
         let was_empty = layer.is_empty();
         let mut painted = layer.painted;
         let pixels = layer.writable(resolution);
         let mut changed = 0usize;
-        let subpixel_step = 0.25 / res_f;
-        let colors = frame.colors();
-        let patterned = frame.pattern() != GeneratorPattern::Solid;
-        let mut write_pixel = |x: usize, y: usize, color: [u8; 3]| {
+        let step = 1.0 / res_f;
+        fn store_pixel(
+            pixels: &mut [u8],
+            painted: &mut usize,
+            changed: &mut usize,
+            res: usize,
+            x: usize,
+            y: usize,
+            color: [u8; 3],
+        ) {
             let index = y * res + x;
             let target = [color[0], color[1], color[2], 255];
             let at = index * 4;
             if pixels[at..at + 4] != target {
                 if pixels[at + 3] == 0 {
-                    painted += 1;
+                    *painted += 1;
                 }
                 pixels[at..at + 4].copy_from_slice(&target);
-                changed += 1;
+                *changed += 1;
             }
-        };
-        for (offset, face_uv) in faces.iter().enumerate() {
-            let base = frame.base(offset);
+        }
+        for (base, triangles) in &face_tris {
+            let base = *base;
             let smooth_face = patterned && base == 0;
             let flat_color = colors[base as usize];
-            let triangles = face_triangles(mesh, offset, face_uv);
             let mut marked = false;
-            for (positions, uv_tri) in &triangles {
+            for (positions, uv_tri) in triangles.iter() {
                 let [a, b, c] = *uv_tri;
                 let min_x = (a[0].min(b[0]).min(c[0]) * res_f).floor().max(0.0) as i32;
                 let max_x = (a[0].max(b[0]).max(c[0]) * res_f).ceil().min(res_f - 1.0) as i32;
@@ -605,31 +1055,43 @@ impl Paint {
                         if coverage[index] == 0 {
                             continue;
                         }
+                        marked = true;
+                        // Partial-chart texels can span several generated
+                        // faces. The pass below resolves their in-chart
+                        // samples face by face, like Vector paint.
+                        if patterned && chart_masks[index] != 0 && chart_masks[index] != 0xFFFF {
+                            continue;
+                        }
                         let color = if smooth_face {
+                            // Sample the same 4x4 grid as Vector paint. Partial-
+                            // chart texels are resolved after the face loop; a
+                            // texel with no in-chart sample keeps the full
+                            // grid, like `vector_pixel`.
                             let mut sum = [0u32; 3];
-                            for (dx, dy) in PIXEL_PATTERN_SAMPLES {
-                                let sample = [p[0] + dx * subpixel_step, p[1] + dy * subpixel_step];
-                                let s0 = edge2(b, c, sample) / denom;
-                                let s1 = edge2(c, a, sample) / denom;
-                                let s2 = 1.0 - s0 - s1;
-                                let point =
-                                    positions[0] * s0 + positions[1] * s1 + positions[2] * s2;
-                                let rgb = frame.primary_color_at(point);
-                                sum[0] += rgb[0] as u32;
-                                sum[1] += rgb[1] as u32;
-                                sum[2] += rgb[2] as u32;
+                            for &offset_y in &vector::SAMPLE_OFFSETS {
+                                for &offset_x in &vector::SAMPLE_OFFSETS {
+                                    let sample = [p[0] + offset_x * step, p[1] + offset_y * step];
+                                    let s0 = edge2(b, c, sample) / denom;
+                                    let s1 = edge2(c, a, sample) / denom;
+                                    let s2 = 1.0 - s0 - s1;
+                                    let point =
+                                        positions[0] * s0 + positions[1] * s1 + positions[2] * s2;
+                                    add_rgb(&mut sum, frame.primary_color_at(point));
+                                }
                             }
-                            let samples = PIXEL_PATTERN_SAMPLES.len() as u32;
-                            [
-                                ((sum[0] + samples / 2) / samples) as u8,
-                                ((sum[1] + samples / 2) / samples) as u8,
-                                ((sum[2] + samples / 2) / samples) as u8,
-                            ]
+                            average_rgb(sum, 16)
                         } else {
                             flat_color
                         };
-                        write_pixel(x as usize, y as usize, color);
-                        marked = true;
+                        store_pixel(
+                            pixels,
+                            &mut painted,
+                            &mut changed,
+                            res,
+                            x as usize,
+                            y as usize,
+                            color,
+                        );
                     }
                 }
             }
@@ -651,10 +1113,57 @@ impl Paint {
                 } else {
                     flat_color
                 };
-                write_pixel(x, y, color);
+                store_pixel(pixels, &mut painted, &mut changed, res, x, y, color);
             }
         }
-        drop(write_pixel);
+        // Partial-chart border texels: average the same in-chart 4x4 samples
+        // that Vector resolves, each against the face triangle that owns it.
+        // Solid paint keeps its flat face colours, so it does not mix faces.
+        if patterned {
+            let border_color = |mask: u16, center: [f32; 2]| -> Option<[u8; 3]> {
+                let mut sum = [0u32; 3];
+                let mut samples = 0u32;
+                let mut bits = mask;
+                while bits != 0 {
+                    let bit = bits.trailing_zeros() as usize;
+                    bits &= bits - 1;
+                    let sample = [
+                        center[0] + vector::SAMPLE_OFFSETS[bit % 4] * step,
+                        center[1] + vector::SAMPLE_OFFSETS[bit / 4] * step,
+                    ];
+                    let rgb = face_tris.iter().find_map(|(base, triangles)| {
+                        let base = *base;
+                        let flat_color = colors[base as usize];
+                        triangles.iter().find_map(|(positions, uv_tri)| {
+                            inside_face_point(positions, uv_tri, sample).map(|point| {
+                                if base == 0 {
+                                    frame.primary_color_at(point)
+                                } else {
+                                    flat_color
+                                }
+                            })
+                        })
+                    })?;
+                    add_rgb(&mut sum, rgb);
+                    samples += 1;
+                }
+                Some(average_rgb(sum, samples))
+            };
+            for index in 0..res * res {
+                let mask = chart_masks[index];
+                if coverage[index] == 0 || mask == 0 || mask == 0xFFFF {
+                    continue;
+                }
+                let x = index % res;
+                let y = index / res;
+                let center = [(x as f32 + 0.5) * step, (y as f32 + 0.5) * step];
+                // A chart sample owned by paint outside the generated faces
+                // leaves the whole texel to its earlier owner.
+                if let Some(color) = border_color(mask, center) {
+                    store_pixel(pixels, &mut painted, &mut changed, res, x, y, color);
+                }
+            }
+        }
         layer.finish_edit(was_empty, changed, painted);
         Ok(changed)
     }
@@ -776,14 +1285,24 @@ mod tests {
             .count()
     }
 
+    fn pattern_cases() -> [(&'static str, GeneratorPattern); 6] {
+        [
+            ("mushroom", GeneratorPattern::Stripes),
+            ("mushroom", GeneratorPattern::Spots),
+            ("platform", GeneratorPattern::Checker),
+            ("fish", GeneratorPattern::Scales),
+            ("carpet", GeneratorPattern::Waves),
+            ("carpet", GeneratorPattern::Chevrons),
+        ]
+    }
+
     #[test]
-    fn stripe_and_spot_patterns_paint_smooth_shapes_across_faces() {
-        for pattern in [GeneratorPattern::Stripes, GeneratorPattern::Spots] {
+    fn patterns_paint_smooth_shapes_across_faces() {
+        for (kind, pattern) in pattern_cases() {
             for mode in [PaintMode::Pixel, PaintMode::Vector] {
-                let (mesh, paint) =
-                    paint_pattern("mushroom", 3, PolyCount::Low, mode, 256, pattern);
-                let frame = PatternFrame::new(&mesh, "mushroom", &TEST_COLORS, pattern)
-                    .expect("pattern frame");
+                let (mesh, paint) = paint_pattern(kind, 3, PolyCount::Low, mode, 256, pattern);
+                let frame =
+                    PatternFrame::new(&mesh, kind, &TEST_COLORS, pattern).expect("pattern frame");
                 let composite = paint.composite(Channel::Base);
                 let multiple = faces_with_multiple_palette_colors(&paint, &composite, &frame);
                 assert!(
@@ -811,11 +1330,19 @@ mod tests {
                     palette.len() >= 2,
                     "{pattern:?} {mode:?}: pattern colours are missing"
                 );
-                if pattern == GeneratorPattern::Stripes {
-                    assert!(
+                match pattern {
+                    GeneratorPattern::Checker => assert!(
+                        palette.contains(&TEST_COLORS[1]),
+                        "{mode:?} checker should use the secondary colour"
+                    ),
+                    GeneratorPattern::Stripes
+                    | GeneratorPattern::Scales
+                    | GeneratorPattern::Waves
+                    | GeneratorPattern::Chevrons => assert!(
                         palette.len() == 3,
-                        "{mode:?} stripes should use primary, secondary and accent colours"
-                    );
+                        "{pattern:?} {mode:?} should use primary, secondary and accent colours"
+                    ),
+                    _ => {}
                 }
                 assert!(
                     blended_covered_pixels(&paint, &composite) > 0,
@@ -838,15 +1365,15 @@ mod tests {
                         })
                         .max()
                         .unwrap_or(0);
-                    if pattern == GeneratorPattern::Spots {
+                    if matches!(pattern, GeneratorPattern::Spots | GeneratorPattern::Scales) {
                         assert!(
                             max_points >= 8,
-                            "round spot shapes should have a smooth outline, got {max_points} points"
+                            "round {pattern:?} shapes should have a smooth outline, got {max_points} points"
                         );
                     } else {
                         assert!(
                             max_points >= 4,
-                            "clipped stripe shapes should have 4 or more points"
+                            "clipped {pattern:?} shapes should have 4 or more points"
                         );
                     }
                 }
@@ -932,32 +1459,26 @@ mod tests {
 
     #[test]
     fn pixel_and_vector_patterns_match_and_continue_across_edges() {
-        for pattern in [GeneratorPattern::Stripes, GeneratorPattern::Spots] {
-            let (mesh, pixel) = paint_pattern(
-                "mushroom",
-                3,
-                PolyCount::Low,
-                PaintMode::Pixel,
-                256,
-                pattern,
-            );
-            let (_, vector) = paint_pattern(
-                "mushroom",
-                3,
-                PolyCount::Low,
-                PaintMode::Vector,
-                256,
-                pattern,
-            );
+        for (kind, pattern) in pattern_cases() {
+            let (mesh, pixel) =
+                paint_pattern(kind, 3, PolyCount::Low, PaintMode::Pixel, 256, pattern);
+            let (_, vector) =
+                paint_pattern(kind, 3, PolyCount::Low, PaintMode::Vector, 256, pattern);
             assert_eq!(
                 pixel.uv(),
                 vector.uv(),
                 "both modes share the unwrap layout"
             );
-            let frame = PatternFrame::new(&mesh, "mushroom", &TEST_COLORS, pattern).expect("frame");
+            let frame = PatternFrame::new(&mesh, kind, &TEST_COLORS, pattern).expect("frame");
             let pixel_composite = pixel.composite(Channel::Base);
             let vector_composite = vector.composite(Channel::Base);
+            let res = pixel.resolution();
+            let chart_masks = rasterize_coverage_and_samples(pixel.uv(), res)
+                .expect("sample coverage")
+                .1;
             let mut exact = 0usize;
+            let mut border_texels = 0usize;
+            let mut border_delta_sum = 0u64;
             for (index, covered) in pixel.coverage().iter().enumerate() {
                 if *covered == 0 {
                     continue;
@@ -980,8 +1501,37 @@ mod tests {
                         "{pattern:?}: Pixel and Vector disagree at texel {index}"
                     );
                 }
+                // Partial-chart border texels use the same in-chart 4x4
+                // samples in both modes. Band patterns clip by exact planes
+                // and can differ by at most one subsample; 32-sided Vector
+                // round shapes can flip a few samples.
+                if chart_masks[index] != 0xFFFF {
+                    let delta = (0..3)
+                        .map(|slot| (pixel_rgb[slot] as i32 - vector_rgb[slot] as i32).abs())
+                        .max()
+                        .unwrap_or(0);
+                    border_texels += 1;
+                    border_delta_sum += delta as u64;
+                    let bound = match pattern {
+                        GeneratorPattern::Spots | GeneratorPattern::Scales => 64,
+                        _ => 16,
+                    };
+                    assert!(
+                        delta <= bound,
+                        "{pattern:?}: Pixel and Vector differ by {delta} at partial-chart texel {index}: {pixel_rgb:?} vs {vector_rgb:?} (bound {bound})"
+                    );
+                }
             }
             assert!(exact > 100, "{pattern:?}: too few pure pattern texels");
+            assert!(
+                border_texels > 100,
+                "{pattern:?}: too few partial-chart border texels checked"
+            );
+            let border_mean = border_delta_sum as f64 / border_texels as f64;
+            assert!(
+                border_mean <= 1.0,
+                "{pattern:?}: partial-chart border mean difference {border_mean:.2}"
+            );
             let pixel_hits = continuous_edge_hits(&mesh, &pixel, &pixel_composite, &frame);
             let vector_hits = continuous_edge_hits(&mesh, &vector, &vector_composite, &frame);
             assert!(
@@ -997,23 +1547,10 @@ mod tests {
 
     #[test]
     fn vector_patterns_keep_solid_colour_across_face_edges() {
-        for pattern in [GeneratorPattern::Stripes, GeneratorPattern::Spots] {
-            let (_, pixel) = paint_pattern(
-                "mushroom",
-                3,
-                PolyCount::Low,
-                PaintMode::Pixel,
-                256,
-                pattern,
-            );
-            let (_, vector) = paint_pattern(
-                "mushroom",
-                3,
-                PolyCount::Low,
-                PaintMode::Vector,
-                256,
-                pattern,
-            );
+        for (kind, pattern) in pattern_cases() {
+            let (_, pixel) = paint_pattern(kind, 3, PolyCount::Low, PaintMode::Pixel, 256, pattern);
+            let (_, vector) =
+                paint_pattern(kind, 3, PolyCount::Low, PaintMode::Vector, 256, pattern);
             assert_eq!(pixel.uv(), vector.uv());
             let res = pixel.resolution() as usize;
             let pixel_composite = pixel.composite(Channel::Base);

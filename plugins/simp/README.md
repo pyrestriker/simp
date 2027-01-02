@@ -114,14 +114,14 @@ The SIMP root also carries marketplace manifests that point at `./plugins/simp`:
 
 - Use a current `simp` build: an older binary composites GPU paint wrongly on
   the OpenGL backend. The fix is in the `simp` binary, not in the plugin files:
-  use the AppImage rebuilt on 2026-12-28 16:51 (sha256
-  `3160471f…f5693ba`) or a newer source build.
+  use the v0.1.1 AppImage (sha256 `919ecb2c…1a48f26`) or a newer source
+  build.
 - Use a source build (`cargo build --release -p simp-app --offline`, then put
   `target/release` on `PATH`) or link the built AppImage as `simp`:
 
   ```sh
   mkdir -p "$HOME/.local/bin"
-  ln -s <SIMP>/dist/SIMP-0.1.0-x86_64.AppImage "$HOME/.local/bin/simp"
+  ln -s <SIMP>/dist/SIMP-0.1.1-x86_64.AppImage "$HOME/.local/bin/simp"
   ```
 
   If FUSE is not available for the AppImage, set

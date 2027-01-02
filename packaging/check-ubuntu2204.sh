@@ -18,6 +18,11 @@ for tool in bwrap curl tar; do
 done
 
 VERSION="$(awk -F'"' '/^version = / { print $2; exit }' Cargo.toml)"
+EXPECTED_COMMAND_IDS="$(grep -oF '"id": "' "$ROOT/docs/ai/TOOLS.json" | wc -l)"
+if [ "$EXPECTED_COMMAND_IDS" -eq 0 ]; then
+    echo "error: could not read command ids from docs/ai/TOOLS.json" >&2
+    exit 1
+fi
 SIMP_APPIMAGE="${1:-${SIMP_APPIMAGE:-$ROOT/dist/SIMP-${VERSION}-x86_64.AppImage}}"
 if [ ! -x "$SIMP_APPIMAGE" ]; then
     echo "error: AppImage not found or not executable: $SIMP_APPIMAGE" >&2
@@ -98,7 +103,7 @@ printf '%s\n' \
 grep -q '"name":"simp-mcp"' /work/mcp.jsonl
 grep -q 'run_commands' /work/mcp.jsonl
 grep -q 'marker.set' /work/mcp.jsonl
-[ "$(grep -oF '\"id\": \"' /work/mcp.jsonl | wc -l)" -eq 166 ]
+[ "$(grep -oF '\"id\": \"' /work/mcp.jsonl | wc -l)" -eq "$EXPECTED_COMMAND_IDS" ]
 grep -q 'plugin.*supported' /work/mcp.jsonl
 printf '%s\n' '[{"id":"mesh.add_primitive","params":{"primitive":"cube"}}]' > cube.json
 /SIMP.AppImage run cube.json --doc cube.simp
@@ -128,6 +133,7 @@ bwrap --bind "$ROOTFS" / \
     --setenv GALLIUM_DRIVER llvmpipe \
     --setenv VK_ICD_FILENAMES /usr/share/vulkan/icd.d/lvp_icd.x86_64.json \
     --setenv APPIMAGE_EXTRACT_AND_RUN 1 \
+    --setenv EXPECTED_COMMAND_IDS "$EXPECTED_COMMAND_IDS" \
     /work/run.sh
 
 if [ ! -s "$RUN/shot.png" ]; then

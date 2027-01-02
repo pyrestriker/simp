@@ -20,15 +20,17 @@ use simp_core::{
     Animation, AnimationPreset, Axis, BlendMode, CameraTrack, Channel, FaceId, Falloff, Hair,
     HairTrack, History, MarkerTrack, Mesh, Mode, OpError, Paint, PaintDab, PaintFillOptions,
     PaintMode, PaintStrokeOptions, PartVisibility, Pose, Rig, Selection, ShapeInput, StrokeDab,
-    StrokeOptions, StrokeTool, SubdivTarget, Tessellation, WeightDab, WeightPaintMode, cloth,
-    distance_weights, generate, ops, paint_weights, primitives, smooth,
+    StrokeOptions, StrokeTool, SubdivTarget, SurfaceCurve, SurfaceCurveStyle, SurfaceCurveTrack,
+    SurfaceCurves, Tessellation, WeightDab, WeightPaintMode, cloth, distance_weights, generate,
+    ops, paint_weights, primitives, smooth,
 };
 use std::collections::BTreeMap;
 
 /// Undo depth. Plan §5.4 caps history at 100 steps.
 const HISTORY_CAP: usize = 100;
 
-/// Segments around a circle or along an arc when `mesh.draw` is not told.
+/// Segments around a circle, or along an arc or Bezier curve, when
+/// `mesh.draw` is not told.
 pub const DRAW_SEGMENTS: u32 = 8;
 
 #[derive(Clone, Debug)]
@@ -46,6 +48,8 @@ pub struct DocState {
     part_visibility: PartVisibility,
     hair_animation: HairTrack,
     markers: MarkerTrack,
+    surface_curves: SurfaceCurves,
+    surface_curve_animation: SurfaceCurveTrack,
 }
 
 /// Document state the commands act on.
@@ -75,6 +79,10 @@ pub struct Document {
     pub hair_animation: HairTrack,
     /// Named timeline markers, for example Start and Stop of animation sections.
     pub markers: MarkerTrack,
+    /// Bezier curves stored on one face each, in face-local coordinates.
+    pub surface_curves: SurfaceCurves,
+    /// Animated style shared by all surface curves.
+    pub surface_curve_animation: SurfaceCurveTrack,
     /// Steps to return to, oldest first. The preview, sculpt mask, paint, rig
     /// and pose are part of a step so undo restores them with the mesh.
     pub history: History<DocState>,
@@ -104,6 +112,8 @@ impl Default for Document {
             part_visibility: PartVisibility::default(),
             hair_animation: HairTrack::default(),
             markers: MarkerTrack::default(),
+            surface_curves: SurfaceCurves::new(),
+            surface_curve_animation: SurfaceCurveTrack::default(),
             history: History::new(HISTORY_CAP),
             last_command: None,
             revision: 0,
@@ -117,6 +127,16 @@ impl Document {
     /// and loads bump it; read-only and no-op commands do not.
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// Refuse a topology edit while surface curves exist. The message tells
+    /// the user to bake the curves first.
+    pub fn refuse_surface_curve_edit(&self, action: &str) -> Result<(), String> {
+        if self.surface_curves.is_empty() {
+            Ok(())
+        } else {
+            Err(format!("bake the surface curves first before {action}"))
+        }
     }
 
     fn touch(&mut self) {
@@ -217,16 +237,48 @@ impl Document {
             .transformed_about_roots(key.translation, key.rotation, key.scale)
     }
 
-    /// True when the document has bone, hair, camera or part visibility keys.
+    /// True when the document has bone, hair, camera, part visibility or
+    /// surface curve style keys.
     pub fn has_animation_keys(&self) -> bool {
         !self.animation.is_empty()
             || !self.hair_animation.is_empty()
             || !self.camera.is_empty()
             || !self.part_visibility.is_empty()
+            || !self.surface_curve_animation.is_empty()
     }
 
-    /// Latest keyed time across the bone, hair, camera and part visibility
-    /// tracks, and the last timeline marker.
+    /// True when the document has surface curve style keys.
+    pub fn has_surface_curve_keys(&self) -> bool {
+        !self.surface_curve_animation.is_empty()
+    }
+
+    /// Surface curve style sampled at `time`.
+    pub fn surface_curve_style_at(&self, time: f32) -> SurfaceCurveStyle {
+        self.surface_curve_animation.style_at(time)
+    }
+
+    /// Effective style for one curve at `time`: the curve's own colour and
+    /// width when the style track has no keys, otherwise the sampled
+    /// document-wide style.
+    pub fn surface_curve_style_for_curve(
+        &self,
+        curve: &SurfaceCurve,
+        time: f32,
+    ) -> SurfaceCurveStyle {
+        if self.surface_curve_animation.is_empty() {
+            SurfaceCurveStyle {
+                visible: true,
+                opacity: 1.0,
+                color: curve.color,
+                width: curve.width,
+            }
+        } else {
+            self.surface_curve_animation.style_at(time)
+        }
+    }
+
+    /// Latest keyed time across the bone, hair, camera, part visibility and
+    /// surface curve style tracks, and the last timeline marker.
     pub fn animation_end_time(&self) -> f32 {
         let bones = self
             .animation
@@ -239,6 +291,7 @@ impl Document {
             .max(self.hair_animation.end_time())
             .max(self.camera.end_time())
             .max(self.part_visibility.end_time())
+            .max(self.surface_curve_animation.end_time())
             .max(self.markers.end_time())
     }
 
@@ -316,6 +369,8 @@ impl Document {
             .with_camera(&self.camera)
             .with_part_visibility(&self.part_visibility)
             .with_markers(&self.markers)
+            .with_surface_curves(&self.surface_curves)
+            .with_surface_curve_animation(&self.surface_curve_animation)
     }
 
     /// Save the document to memory: plain JSON, or a painted ZIP container.
@@ -327,7 +382,7 @@ impl Document {
     pub fn load_simp_bytes(&mut self, bytes: &[u8], label: &str) -> Result<(), String> {
         let (parts, markers) =
             simp_core::DocFile::load_with_paint_and_rig_bytes_and_markers(bytes, label)?;
-        let (
+        let simp_core::io::RiggedParts {
             mesh,
             selection,
             hair,
@@ -340,7 +395,9 @@ impl Document {
             camera,
             part_visibility,
             hair_animation,
-        ) = parts;
+            surface_curves,
+            surface_curve_animation,
+        } = parts;
         self.replace(mesh, selection, hair);
         self.tessellation = tessellation;
         self.mask = mask;
@@ -352,6 +409,8 @@ impl Document {
         self.part_visibility = part_visibility;
         self.hair_animation = hair_animation;
         self.markers = markers;
+        self.surface_curves = surface_curves;
+        self.surface_curve_animation = surface_curve_animation;
         self.touch();
         Ok(())
     }
@@ -377,11 +436,46 @@ impl Document {
         segments: u32,
         profile: f32,
     ) -> Result<(Mesh, Selection), String> {
+        self.refuse_surface_curve_edit("bevel")?;
         let edges = self.selection.edges.clone();
         check_bevel(&edges, profile)?;
         let mut mesh = self.mesh.clone();
         let selection = bevel_checked(&mut mesh, &edges, width, segments, profile)?;
         Ok((mesh, selection))
+    }
+
+    /// Auto-mesh the selected pieces on a copy of the mesh, without changing
+    /// the document. The app calls this for the live preview; `mesh.auto_mesh`
+    /// runs the same check and op when the user applies it.
+    pub fn preview_auto_mesh(
+        &self,
+        bridge_distance: f32,
+        smooth: bool,
+        smooth_iterations: u32,
+        poly: &str,
+    ) -> Result<(Mesh, Selection), String> {
+        let options = check_auto_mesh_options(bridge_distance, smooth, smooth_iterations, poly)?;
+        self.refuse_surface_curve_edit("auto-meshing")?;
+        let mut mesh = self.mesh.clone();
+        let (selection, _) =
+            ops::auto_mesh(&mut mesh, &self.selection, options).map_err(op_error)?;
+        Ok((mesh, selection))
+    }
+
+    /// Bake every surface curve into the mesh as sampled edges, clear the
+    /// curves, and record the whole change as one undo step. Returns the
+    /// selected faces after baking.
+    pub fn bake_surface_curves(&mut self) -> Result<Selection, String> {
+        if self.surface_curves.is_empty() {
+            return Err("there are no surface curves to bake".into());
+        }
+        self.edit_all_with_curves(|mesh, selection, _hair, _rig, _pose, curves, track| {
+            *selection = ops::bake_curves(mesh, curves)?;
+            curves.clear();
+            track.clear();
+            Ok(())
+        })?;
+        Ok(self.selection.clone())
     }
 
     /// Run a mesh change on a copy, then commit it and record one undo step.
@@ -421,6 +515,26 @@ impl Document {
             &mut Pose,
         ) -> Result<(), String>,
     ) -> Result<(), String> {
+        self.edit_all_with_curves(|mesh, selection, hair, rig, pose, _curves, _track| {
+            change(mesh, selection, hair, rig, pose)
+        })
+    }
+
+    /// Run a change that can also replace the surface curves. A mesh change
+    /// that leaves curves behind is refused unless the curves still validate
+    /// on the new mesh; baking clears the curves in the same change.
+    fn edit_all_with_curves(
+        &mut self,
+        change: impl FnOnce(
+            &mut Mesh,
+            &mut Selection,
+            &mut Hair,
+            &mut Rig,
+            &mut Pose,
+            &mut SurfaceCurves,
+            &mut SurfaceCurveTrack,
+        ) -> Result<(), String>,
+    ) -> Result<(), String> {
         let DocState {
             mut mesh,
             mut selection,
@@ -435,9 +549,28 @@ impl Document {
             mut part_visibility,
             hair_animation,
             markers,
+            mut surface_curves,
+            mut surface_curve_animation,
         } = self.snapshot();
+        let old_verts = self.mesh.vert_count();
+        let old_faces = self.mesh.face_count();
         let old_parts = (!part_visibility.is_empty()).then(|| self.mesh.face_parts());
-        change(&mut mesh, &mut selection, &mut hair, &mut rig, &mut pose)?;
+        change(
+            &mut mesh,
+            &mut selection,
+            &mut hair,
+            &mut rig,
+            &mut pose,
+            &mut surface_curves,
+            &mut surface_curve_animation,
+        )?;
+        if !surface_curves.is_empty()
+            && (mesh.vert_count() != old_verts
+                || mesh.face_count() != old_faces
+                || surface_curves.validate(&mesh).is_err())
+        {
+            return Err("bake the surface curves first before editing the mesh".into());
+        }
         if rig.weights().vertex_count() != mesh.vert_count() {
             rig = Rig::new(mesh.vert_count());
             pose = Pose::new(0);
@@ -468,6 +601,8 @@ impl Document {
             && self.part_visibility == part_visibility
             && self.hair_animation == hair_animation
             && self.markers == markers
+            && self.surface_curves == surface_curves
+            && self.surface_curve_animation == surface_curve_animation
         {
             return Ok(());
         }
@@ -485,6 +620,11 @@ impl Document {
             part_visibility: std::mem::replace(&mut self.part_visibility, part_visibility),
             hair_animation,
             markers,
+            surface_curves: std::mem::replace(&mut self.surface_curves, surface_curves),
+            surface_curve_animation: std::mem::replace(
+                &mut self.surface_curve_animation,
+                surface_curve_animation,
+            ),
         };
         self.record_change(before);
         Ok(())
@@ -520,6 +660,8 @@ impl Document {
             part_visibility,
             hair_animation,
             markers,
+            surface_curves,
+            surface_curve_animation,
         } = self.snapshot();
         let old_vertices = old_mesh.vert_count();
         let new_vertices = mesh.vert_count();
@@ -564,6 +706,8 @@ impl Document {
             part_visibility,
             hair_animation,
             markers,
+            surface_curves,
+            surface_curve_animation,
         };
         self.tessellation = Tessellation::default();
         self.record_change(before);
@@ -589,6 +733,8 @@ impl Document {
             part_visibility,
             hair_animation,
             markers,
+            surface_curves,
+            surface_curve_animation,
         } = self.snapshot();
         change(&mesh, &mut mask)?;
         if self.mask == mask {
@@ -608,6 +754,8 @@ impl Document {
             part_visibility,
             hair_animation,
             markers,
+            surface_curves,
+            surface_curve_animation,
         };
         self.record_change(before);
         Ok(())
@@ -632,6 +780,8 @@ impl Document {
             part_visibility,
             hair_animation,
             markers,
+            surface_curves,
+            surface_curve_animation,
         } = self.snapshot();
         change(&mesh, &mut paint)?;
         paint.validate(&mesh)?;
@@ -652,6 +802,8 @@ impl Document {
             part_visibility,
             hair_animation,
             markers,
+            surface_curves,
+            surface_curve_animation,
         };
         self.record_change(before);
         Ok(())
@@ -685,6 +837,8 @@ impl Document {
             part_visibility,
             hair_animation,
             markers,
+            surface_curves,
+            surface_curve_animation,
         } = self.snapshot();
         change(&mut rig, &mut pose, &mut animation)?;
         if pose.bone_count() != rig.skeleton().bone_count() {
@@ -707,6 +861,8 @@ impl Document {
             part_visibility,
             hair_animation,
             markers,
+            surface_curves,
+            surface_curve_animation,
         };
         self.record_change(before);
         Ok(())
@@ -732,6 +888,8 @@ impl Document {
             part_visibility,
             hair_animation,
             mut markers,
+            surface_curves,
+            surface_curve_animation,
         } = self.snapshot();
         change(&mut markers)?;
         if self.markers == markers {
@@ -751,6 +909,8 @@ impl Document {
             part_visibility,
             hair_animation,
             markers: std::mem::replace(&mut self.markers, markers),
+            surface_curves,
+            surface_curve_animation,
         };
         self.record_change(before);
         Ok(())
@@ -775,6 +935,8 @@ impl Document {
             part_visibility,
             hair_animation,
             markers,
+            surface_curves,
+            surface_curve_animation,
         } = self.snapshot();
         change(&mut camera)?;
         if self.camera == camera {
@@ -794,6 +956,116 @@ impl Document {
             part_visibility,
             hair_animation,
             markers,
+            surface_curves,
+            surface_curve_animation,
+        };
+        self.record_change(before);
+        Ok(())
+    }
+
+    /// Change the surface curves and their style track on a snapshot, then
+    /// record one undo step. Removing the last curve clears the style keys.
+    pub fn edit_curves(
+        &mut self,
+        change: impl FnOnce(&Mesh, &mut SurfaceCurves, &mut SurfaceCurveTrack) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let DocState {
+            mesh,
+            selection,
+            hair,
+            tessellation,
+            mask,
+            paint,
+            rig,
+            pose,
+            animation,
+            camera,
+            part_visibility,
+            hair_animation,
+            markers,
+            mut surface_curves,
+            mut surface_curve_animation,
+        } = self.snapshot();
+        change(&mesh, &mut surface_curves, &mut surface_curve_animation)?;
+        surface_curves.validate(&mesh)?;
+        if surface_curves.is_empty() {
+            surface_curve_animation.clear();
+        }
+        if self.surface_curves == surface_curves
+            && self.surface_curve_animation == surface_curve_animation
+        {
+            return Ok(());
+        }
+        let before = DocState {
+            mesh,
+            selection,
+            hair,
+            tessellation,
+            mask,
+            paint,
+            rig,
+            pose,
+            animation,
+            camera,
+            part_visibility,
+            hair_animation,
+            markers,
+            surface_curves: std::mem::replace(&mut self.surface_curves, surface_curves),
+            surface_curve_animation: std::mem::replace(
+                &mut self.surface_curve_animation,
+                surface_curve_animation,
+            ),
+        };
+        self.record_change(before);
+        Ok(())
+    }
+
+    /// Change the animated surface-curve style track on a snapshot, then record
+    /// one undo step.
+    pub fn edit_surface_curve_animation(
+        &mut self,
+        change: impl FnOnce(&mut SurfaceCurveTrack) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let DocState {
+            mesh,
+            selection,
+            hair,
+            tessellation,
+            mask,
+            paint,
+            rig,
+            pose,
+            animation,
+            camera,
+            part_visibility,
+            hair_animation,
+            markers,
+            surface_curves,
+            mut surface_curve_animation,
+        } = self.snapshot();
+        change(&mut surface_curve_animation)?;
+        if self.surface_curve_animation == surface_curve_animation {
+            return Ok(());
+        }
+        let before = DocState {
+            mesh,
+            selection,
+            hair,
+            tessellation,
+            mask,
+            paint,
+            rig,
+            pose,
+            animation,
+            camera,
+            part_visibility,
+            hair_animation,
+            markers,
+            surface_curves,
+            surface_curve_animation: std::mem::replace(
+                &mut self.surface_curve_animation,
+                surface_curve_animation,
+            ),
         };
         self.record_change(before);
         Ok(())
@@ -819,6 +1091,8 @@ impl Document {
             mut part_visibility,
             hair_animation,
             markers,
+            surface_curves,
+            surface_curve_animation,
         } = self.snapshot();
         change(&mut part_visibility)?;
         if self.part_visibility == part_visibility {
@@ -838,6 +1112,8 @@ impl Document {
             part_visibility: std::mem::replace(&mut self.part_visibility, part_visibility),
             hair_animation,
             markers,
+            surface_curves,
+            surface_curve_animation,
         };
         self.record_change(before);
         Ok(())
@@ -863,6 +1139,8 @@ impl Document {
             part_visibility,
             mut hair_animation,
             markers,
+            surface_curves,
+            surface_curve_animation,
         } = self.snapshot();
         change(&mut hair_animation)?;
         if self.hair_animation == hair_animation {
@@ -882,6 +1160,8 @@ impl Document {
             part_visibility,
             hair_animation: std::mem::replace(&mut self.hair_animation, hair_animation),
             markers,
+            surface_curves,
+            surface_curve_animation,
         };
         self.record_change(before);
         Ok(())
@@ -907,6 +1187,8 @@ impl Document {
             part_visibility,
             mut hair_animation,
             markers,
+            surface_curves,
+            surface_curve_animation,
         } = self.snapshot();
         change(&mut hair, &mut hair_animation)?;
         if self.hair == hair && self.hair_animation == hair_animation {
@@ -926,6 +1208,8 @@ impl Document {
             part_visibility,
             hair_animation: std::mem::replace(&mut self.hair_animation, hair_animation),
             markers,
+            surface_curves,
+            surface_curve_animation,
         };
         self.record_change(before);
         Ok(())
@@ -954,6 +1238,8 @@ impl Document {
         let animation = Animation::default();
         let hair_animation = HairTrack::default();
         let markers = MarkerTrack::default();
+        let surface_curves = std::mem::take(&mut self.surface_curves);
+        let surface_curve_animation = std::mem::take(&mut self.surface_curve_animation);
         let before = DocState {
             mesh: std::mem::replace(&mut self.mesh, mesh),
             selection: std::mem::replace(&mut self.selection, selection),
@@ -968,6 +1254,8 @@ impl Document {
             part_visibility: std::mem::take(&mut self.part_visibility),
             hair_animation: std::mem::replace(&mut self.hair_animation, hair_animation),
             markers: std::mem::replace(&mut self.markers, markers),
+            surface_curves,
+            surface_curve_animation,
         };
         self.record_change(before);
     }
@@ -1023,6 +1311,8 @@ impl Document {
             part_visibility: self.part_visibility.clone(),
             hair_animation: self.hair_animation.clone(),
             markers: self.markers.clone(),
+            surface_curves: self.surface_curves.clone(),
+            surface_curve_animation: self.surface_curve_animation.clone(),
         });
         if let Some(old_parts) = old_parts
             && (self.mesh.face_count() != old_parts.len() || self.mesh.face_parts() != old_parts)
@@ -1048,6 +1338,8 @@ impl Document {
             part_visibility: self.part_visibility.clone(),
             hair_animation: self.hair_animation.clone(),
             markers: self.markers.clone(),
+            surface_curves: self.surface_curves.clone(),
+            surface_curve_animation: self.surface_curve_animation.clone(),
         });
     }
 
@@ -1078,6 +1370,8 @@ impl Document {
             part_visibility: self.part_visibility.clone(),
             hair_animation: self.hair_animation.clone(),
             markers: self.markers.clone(),
+            surface_curves: self.surface_curves.clone(),
+            surface_curve_animation: self.surface_curve_animation.clone(),
         }
     }
 
@@ -1096,6 +1390,8 @@ impl Document {
             part_visibility,
             hair_animation,
             markers,
+            surface_curves,
+            surface_curve_animation,
         }) = state
         else {
             return false;
@@ -1113,6 +1409,8 @@ impl Document {
         self.part_visibility = part_visibility;
         self.hair_animation = hair_animation;
         self.markers = markers;
+        self.surface_curves = surface_curves;
+        self.surface_curve_animation = surface_curve_animation;
         self.touch();
         true
     }
@@ -1159,6 +1457,11 @@ pub const COMMANDS: &[Command] = &[
         handler: inset,
     },
     Command {
+        id: "mesh.auto_mesh",
+        summary: "Auto-mesh the selected pieces into one shape across gaps up to bridge distance metres, with optional smoothing and a tris or quads preference",
+        handler: auto_mesh,
+    },
+    Command {
         id: "mesh.bevel",
         summary: "Bevel the selected edges by width metres (needs edge selection), with 1-4 segments and a 0..1 profile",
         handler: bevel,
@@ -1195,8 +1498,48 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         id: "mesh.draw",
-        summary: "Draw a line, rectangle, circle, arc or polyline on a face and split it; closed shapes select the drawn region",
+        summary: "Draw a line, rectangle, circle, arc, Bezier curve or polyline on a face and split it; closed shapes select the drawn region",
         handler: draw,
+    },
+    Command {
+        id: "surface.curve.add",
+        summary: "Add a cubic Bezier curve on one face in face-local coordinates without splitting the mesh",
+        handler: surface_curve_add,
+    },
+    Command {
+        id: "surface.curve.remove",
+        summary: "Remove a surface curve by id",
+        handler: surface_curve_remove,
+    },
+    Command {
+        id: "surface.curve.set_style",
+        summary: "Set a surface curve's own colour and pixel width",
+        handler: surface_curve_set_style,
+    },
+    Command {
+        id: "surface.curve.bake",
+        summary: "Bake all surface curves into mesh edges and clear them and their style keys, so push/pull and bevel run again",
+        handler: surface_curve_bake,
+    },
+    Command {
+        id: "surface.curve.set_key",
+        summary: "Set or replace a surface curve style key at a time in seconds: visibility, opacity, colour and pixel width",
+        handler: surface_curve_set_key,
+    },
+    Command {
+        id: "surface.curve.remove_key",
+        summary: "Remove the surface curve style key nearest a time in seconds",
+        handler: surface_curve_remove_key,
+    },
+    Command {
+        id: "surface.curve.move_key",
+        summary: "Retime the nearest surface curve style key within 0.05 s of from to to, replacing a key at the target time",
+        handler: surface_curve_move_key,
+    },
+    Command {
+        id: "surface.curve.clear_keys",
+        summary: "Clear every surface curve style key",
+        handler: surface_curve_clear_keys,
     },
     Command {
         id: "mesh.split_face",
@@ -1525,7 +1868,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         id: "io.export",
-        summary: "Export mesh triangles and hair ribbons as GLB or OBJ + MTL",
+        summary: "Export mesh triangles and hair ribbons as GLB or OBJ + MTL, baking paint to PNG maps",
         handler: io_export,
     },
     Command {
@@ -1535,7 +1878,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         id: "io.export_vector_uvs",
-        summary: "Export Vector UVs as SVG layers, a manifest and a preview folder",
+        summary: "Export Vector UVs as editable SVG poly shapes and a manifest folder",
         handler: io_export_vector_uvs,
     },
     Command {
@@ -2066,6 +2409,83 @@ fn inset(doc: &mut Document, params: &Value) -> Result<(), String> {
     })
 }
 
+fn check_auto_mesh_options(
+    bridge_distance: f32,
+    smooth: bool,
+    smooth_iterations: u32,
+    poly: &str,
+) -> Result<ops::AutoMeshOptions, String> {
+    if !bridge_distance.is_finite()
+        || !(ops::AUTO_MESH_BRIDGE_DISTANCE_MIN..=ops::AUTO_MESH_BRIDGE_DISTANCE_MAX)
+            .contains(&bridge_distance)
+    {
+        return Err(format!(
+            "bridge distance must be between {} and {} m",
+            ops::AUTO_MESH_BRIDGE_DISTANCE_MIN,
+            ops::AUTO_MESH_BRIDGE_DISTANCE_MAX
+        ));
+    }
+    if !(1..=ops::AUTO_MESH_SMOOTH_ITERATIONS_MAX).contains(&smooth_iterations) {
+        return Err(format!(
+            "smooth iterations must be between 1 and {}",
+            ops::AUTO_MESH_SMOOTH_ITERATIONS_MAX
+        ));
+    }
+    let poly = ops::AutoMeshPoly::from_name(poly)
+        .ok_or_else(|| format!("unknown poly preference: {poly} (use tris or quads)"))?;
+    Ok(ops::AutoMeshOptions {
+        bridge_distance,
+        smooth,
+        smooth_iterations,
+        poly,
+    })
+}
+
+fn auto_mesh(doc: &mut Document, params: &Value) -> Result<(), String> {
+    #[derive(Deserialize)]
+    struct Params {
+        #[serde(default = "default_bridge_distance")]
+        bridge_distance: f32,
+        #[serde(default = "yes")]
+        smooth: bool,
+        #[serde(default = "default_smooth_iterations")]
+        smooth_iterations: u32,
+        #[serde(default = "default_auto_mesh_poly")]
+        poly: String,
+    }
+    fn default_bridge_distance() -> f32 {
+        ops::AUTO_MESH_BRIDGE_DISTANCE_DEFAULT
+    }
+    fn default_smooth_iterations() -> u32 {
+        ops::AUTO_MESH_SMOOTH_ITERATIONS_DEFAULT
+    }
+    fn default_auto_mesh_poly() -> String {
+        "quads".to_string()
+    }
+
+    let p: Params = parse(params)?;
+    let options =
+        check_auto_mesh_options(p.bridge_distance, p.smooth, p.smooth_iterations, &p.poly)?;
+    doc.refuse_surface_curve_edit("auto-meshing")?;
+    let selection = doc.selection.clone();
+    let mut report = None;
+    doc.edit(|mesh, sel| {
+        let (new_selection, done) = ops::auto_mesh(mesh, &selection, options).map_err(op_error)?;
+        *sel = new_selection;
+        report = Some(done);
+        Ok(())
+    })?;
+    if let Some(done) = report {
+        doc.set_report(json!({
+            "pieces": done.pieces,
+            "bridges": done.bridges,
+            "faces": doc.mesh.face_count(),
+            "poly": options.poly.name(),
+        }));
+    }
+    Ok(())
+}
+
 fn bevel(doc: &mut Document, params: &Value) -> Result<(), String> {
     #[derive(Deserialize)]
     struct Params {
@@ -2087,6 +2507,7 @@ fn bevel(doc: &mut Document, params: &Value) -> Result<(), String> {
     }
 
     let p: Params = parse(params)?;
+    doc.refuse_surface_curve_edit("bevel")?;
     let edges = doc.selection.edges.clone();
     check_bevel(&edges, p.profile)?;
     doc.edit(move |mesh, sel| {
@@ -2436,6 +2857,7 @@ fn draw(doc: &mut Document, params: &Value) -> Result<(), String> {
     let origin = Vec3::from_array(p.plane_origin);
     let path = points(&p.points);
     // A line or a polyline may cross several faces, so it has no one plane.
+    // A Bezier curve stays on its drawing plane, like a rectangle or an arc.
     if !matches!(shape, ops::Shape::Line | ops::Shape::Polyline) {
         on_plane(&path, origin, normal)?;
     }
@@ -2450,6 +2872,156 @@ fn draw(doc: &mut Document, params: &Value) -> Result<(), String> {
     };
     doc.edit(move |mesh, sel| {
         *sel = ops::draw(mesh, &draw).map_err(op_error)?;
+        Ok(())
+    })
+}
+
+fn surface_curve_add(doc: &mut Document, params: &Value) -> Result<(), String> {
+    #[derive(Deserialize)]
+    struct Params {
+        face: u32,
+        points: [[f32; 2]; 4],
+        #[serde(default)]
+        closed: bool,
+        color: Option<String>,
+        width: Option<f32>,
+    }
+    let p: Params = parse(params)?;
+    let color = match p.color.as_deref() {
+        Some(text) => parse_surface_curve_color(text)?,
+        None => simp_core::DEFAULT_SURFACE_CURVE_COLOR,
+    };
+    let width = p.width.unwrap_or(simp_core::DEFAULT_SURFACE_CURVE_WIDTH);
+    let mut id = 0;
+    doc.edit_curves(|mesh, curves, _track| {
+        id = curves.add_with_style(mesh, FaceId::new(p.face), p.points, p.closed, color, width)?;
+        Ok(())
+    })?;
+    doc.set_report(json!({ "id": id }));
+    Ok(())
+}
+
+fn surface_curve_set_style(doc: &mut Document, params: &Value) -> Result<(), String> {
+    #[derive(Deserialize)]
+    struct Params {
+        id: u32,
+        color: Option<String>,
+        width: Option<f32>,
+    }
+    let p: Params = parse(params)?;
+    let color = match p.color.as_deref() {
+        Some(text) => Some(parse_surface_curve_color(text)?),
+        None => None,
+    };
+    doc.edit_curves(|mesh, curves, _track| curves.set_style(mesh, p.id, color, p.width))
+}
+
+fn surface_curve_remove(doc: &mut Document, params: &Value) -> Result<(), String> {
+    #[derive(Deserialize)]
+    struct Params {
+        id: u32,
+    }
+    let p: Params = parse(params)?;
+    doc.edit_curves(|_mesh, curves, _track| curves.remove(p.id))
+}
+
+fn surface_curve_bake(doc: &mut Document, _params: &Value) -> Result<(), String> {
+    doc.bake_surface_curves().map(|_| ())
+}
+
+fn parse_surface_curve_color(text: &str) -> Result<[u8; 3], String> {
+    let hex = text
+        .strip_prefix('#')
+        .ok_or_else(|| "surface curve colour must be #rrggbb".to_string())?;
+    if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err("surface curve colour must be #rrggbb".to_string());
+    }
+    let channel = |range: std::ops::Range<usize>| -> Result<u8, String> {
+        u8::from_str_radix(&hex[range], 16)
+            .map_err(|_| "surface curve colour must be #rrggbb".to_string())
+    };
+    Ok([channel(0..2)?, channel(2..4)?, channel(4..6)?])
+}
+
+fn surface_curve_set_key(doc: &mut Document, params: &Value) -> Result<(), String> {
+    #[derive(Deserialize)]
+    struct Params {
+        time: f32,
+        visible: Option<bool>,
+        opacity: Option<f32>,
+        color: Option<String>,
+        width: Option<f32>,
+    }
+    let p: Params = parse(params)?;
+    if doc.surface_curves.is_empty() {
+        return Err("there are no surface curves to key".into());
+    }
+    let color = match p.color.as_deref() {
+        Some(text) => Some(parse_surface_curve_color(text)?),
+        None => None,
+    };
+    doc.edit_surface_curve_animation(|track| {
+        let mut style = track.style_at(p.time);
+        if let Some(visible) = p.visible {
+            style.visible = visible;
+        }
+        if let Some(opacity) = p.opacity {
+            style.opacity = opacity;
+        }
+        if let Some(color) = color {
+            style.color = color;
+        }
+        if let Some(width) = p.width {
+            style.width = width;
+        }
+        track.set_key(p.time, style)
+    })
+}
+
+fn surface_curve_remove_key(doc: &mut Document, params: &Value) -> Result<(), String> {
+    #[derive(Deserialize)]
+    struct Params {
+        time: f32,
+    }
+    let p: Params = parse(params)?;
+    doc.edit_surface_curve_animation(|track| {
+        if track.remove_key(p.time) {
+            Ok(())
+        } else {
+            Err(format!(
+                "no surface curve key within 0.05 s of {} s",
+                p.time
+            ))
+        }
+    })
+}
+
+fn surface_curve_move_key(doc: &mut Document, params: &Value) -> Result<(), String> {
+    #[derive(Deserialize)]
+    struct Params {
+        from: f32,
+        to: f32,
+    }
+    let p: Params = parse(params)?;
+    for (label, value) in [("from", p.from), ("to", p.to)] {
+        if !value.is_finite() {
+            return Err(format!("surface curve key {label} must be a finite number"));
+        }
+        if !(0.0..=simp_core::MAX_SURFACE_CURVE_TIME).contains(&value) {
+            return Err(format!(
+                "surface curve key {label} must be between 0 and 600 s"
+            ));
+        }
+    }
+    doc.edit_surface_curve_animation(|track| track.move_key(p.from, p.to))
+}
+
+fn surface_curve_clear_keys(doc: &mut Document, _params: &Value) -> Result<(), String> {
+    doc.edit_surface_curve_animation(|track| {
+        if track.is_empty() {
+            return Err("there are no surface curve keys to clear".into());
+        }
+        track.clear();
         Ok(())
     })
 }
@@ -2492,6 +3064,7 @@ fn push_pull(doc: &mut Document, params: &Value) -> Result<(), String> {
     }
 
     let p: Params = parse(params)?;
+    doc.refuse_surface_curve_edit("push/pull")?;
     let faces = doc.selection.faces.clone();
     if faces.is_empty() {
         return Err("select at least one face".into());
@@ -3941,7 +4514,12 @@ fn parse_generator_paint_job(
     let pattern = match pattern.as_deref() {
         Some(name) => {
             let pattern = GeneratorPattern::from_name(name).ok_or_else(|| {
-                format!("unknown paint pattern: {name} (use solid, stripes or spots)")
+                let names = GeneratorPattern::ALL
+                    .iter()
+                    .map(|pattern| pattern.name())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("unknown paint pattern: {name} (use {names})")
             })?;
             if !spec.has_pattern(pattern) {
                 return Err(format!(
@@ -5779,6 +6357,51 @@ mod tests {
 
         call(&mut doc, "edit.undo", json!({}));
         assert_eq!(doc.mesh.face_count(), 8, "one undo step for the pull");
+    }
+
+    #[test]
+    fn a_bezier_draw_works_through_the_registry() {
+        let mut doc = cube();
+        call(
+            &mut doc,
+            "mesh.draw",
+            json!({
+                "shape": "bezier",
+                "plane_origin": [0.0, 0.5, 0.0],
+                "plane_normal": [0.0, 1.0, 0.0],
+                "points": [
+                    [-0.2, 0.5, -0.2],
+                    [-0.2, 0.5, 0.3],
+                    [0.2, 0.5, 0.3],
+                    [0.2, 0.5, -0.2]
+                ]
+            }),
+        );
+        assert_eq!(doc.mesh.face_count(), 8, "the curve splits the top face");
+        assert_eq!(doc.selection.faces.len(), 1, "the region is selected");
+        assert!(
+            doc.mesh.boundary_edges().is_empty(),
+            "the body stays closed"
+        );
+        assert!(validate::check(&doc.mesh).is_ok());
+
+        let mut bad = cube();
+        let before = bad.mesh.clone();
+        assert!(
+            run(
+                &mut bad,
+                "mesh.draw",
+                &json!({
+                    "shape": "bezier",
+                    "plane_origin": [0.0, 0.5, 0.0],
+                    "plane_normal": [0.0, 1.0, 0.0],
+                    "points": [[0.0, 0.5, 0.0], [0.1, 0.5, 0.1]]
+                })
+            )
+            .is_err(),
+            "a curve needs four points"
+        );
+        assert_eq!(bad.mesh, before, "a refused Bezier draw changes nothing");
     }
 
     #[test]
@@ -9047,6 +9670,466 @@ mod tests {
     }
 
     #[test]
+    fn surface_curves_save_load_and_block_topology_edits() {
+        let mut doc = cube();
+        let faces = doc.mesh.face_count();
+        let verts = doc.mesh.vert_count();
+        let report = run_with_report(
+            &mut doc,
+            "surface.curve.add",
+            &json!({
+                "face": 4,
+                "points": [[-0.3, 0.0], [-0.1, 0.35], [0.1, -0.35], [0.3, 0.0]],
+                "closed": false
+            }),
+        )
+        .expect("add surface curve");
+        assert_eq!(doc.mesh.face_count(), faces, "no face was added");
+        assert_eq!(doc.mesh.vert_count(), verts, "no vertex was added");
+        assert_eq!(doc.surface_curves.len(), 1);
+        let id = doc.surface_curves.curves()[0].id;
+        assert_eq!(doc.surface_curves.curves()[0].face, FaceId::new(4));
+        assert_eq!(report, json!({"id": id}));
+
+        let depth = doc.history.depth();
+        call(&mut doc, "edit.undo", json!({}));
+        assert!(doc.surface_curves.is_empty(), "undo removes the curve");
+        call(&mut doc, "edit.redo", json!({}));
+        assert_eq!(doc.surface_curves.len(), 1, "redo puts it back");
+        assert_eq!(doc.history.depth(), depth);
+
+        call(&mut doc, "select.all", json!({"mode": "face"}));
+        let error = run_json(
+            &mut doc,
+            &json!({"id": "mesh.push_pull", "params": {"distance": 0.2}}),
+        )
+        .expect_err("push/pull must ask to bake first");
+        assert!(error.contains("bake"), "{error}");
+        let error = run_json(&mut doc, &json!({"id": "mesh.bevel", "params": {}}))
+            .expect_err("bevel must ask to bake first");
+        assert!(error.contains("bake"), "{error}");
+        let error = doc
+            .preview_bevel(0.02, 1, simp_core::mesh::ops::BEVEL_PROFILE_DEFAULT)
+            .expect_err("bevel preview must ask to bake first");
+        assert!(error.contains("bake"), "{error}");
+        assert_eq!(doc.mesh.face_count(), faces);
+        assert_eq!(doc.surface_curves.len(), 1);
+
+        call(
+            &mut doc,
+            "surface.curve.add",
+            json!({
+                "face": 5,
+                "points": [[-0.3, 0.0], [-0.1, 0.35], [0.1, -0.35], [0.3, 0.0]]
+            }),
+        );
+        let second = doc.surface_curves.curves()[1].id;
+        call(&mut doc, "surface.curve.remove", json!({"id": id}));
+
+        call(
+            &mut doc,
+            "surface.curve.set_key",
+            json!({
+                "time": 0.0,
+                "visible": false,
+                "opacity": 0.0,
+                "color": "#102030",
+                "width": 0.0
+            }),
+        );
+        call(
+            &mut doc,
+            "surface.curve.set_key",
+            json!({
+                "time": 1.0,
+                "visible": true,
+                "opacity": 1.0,
+                "width": 10.0
+            }),
+        );
+        assert_eq!(doc.surface_curve_animation.key_count(), 2);
+        assert!(doc.has_animation_keys());
+        assert_eq!(doc.animation_end_time(), 1.0);
+        let hidden = doc.surface_curve_style_at(0.0);
+        assert!(!hidden.visible);
+        assert_eq!(hidden.color, [16, 32, 48]);
+        let middle = doc.surface_curve_style_at(0.5);
+        assert!(!middle.visible, "visibility holds until the next key");
+        assert!((middle.opacity - 0.5).abs() < 1e-6);
+        assert!((middle.width - 5.0).abs() < 1e-6);
+        let shown = doc.surface_curve_style_at(1.0);
+        assert!(shown.visible);
+        assert_eq!(
+            shown.color,
+            [16, 32, 48],
+            "omitted color keeps sampled value"
+        );
+        assert_eq!(shown.width, 10.0);
+        assert!(
+            run(
+                &mut doc,
+                "surface.curve.set_key",
+                &json!({"time": 1.0, "opacity": 1.5})
+            )
+            .is_err()
+        );
+        assert!(
+            run(
+                &mut doc,
+                "surface.curve.set_key",
+                &json!({"time": 1.0, "color": "red"})
+            )
+            .is_err()
+        );
+        assert!(run(&mut doc, "surface.curve.remove_key", &json!({"time": 5.0})).is_err());
+
+        let path = std::env::temp_dir().join(format!(
+            "simp-tools-surface-curves-{}.simp",
+            std::process::id()
+        ));
+        call(
+            &mut doc,
+            "io.save",
+            json!({"path": path.to_str().expect("utf8")}),
+        );
+        let mut loaded = Document::default();
+        call(
+            &mut loaded,
+            "io.load",
+            json!({"path": path.to_str().expect("utf8")}),
+        );
+        assert_eq!(loaded.surface_curves, doc.surface_curves);
+        assert_eq!(loaded.surface_curve_animation, doc.surface_curve_animation);
+        assert_eq!(loaded.surface_curves.curves()[0].id, second);
+        assert_eq!(loaded.mesh.face_count(), faces);
+        let _ = std::fs::remove_file(&path);
+
+        let depth = loaded.history.depth();
+        call(
+            &mut loaded,
+            "surface.curve.move_key",
+            json!({"from": 1.0, "to": 0.5}),
+        );
+        assert_eq!(loaded.surface_curve_animation.key_count(), 2);
+        assert_eq!(loaded.surface_curve_animation.keys()[1].time, 0.5);
+        assert!(loaded.surface_curve_animation.keys()[1].visible);
+        assert_eq!(loaded.surface_curve_animation.keys()[1].width, 10.0);
+        assert_eq!(
+            loaded.history.depth(),
+            depth + 1,
+            "move_key is one undo step"
+        );
+        call(&mut loaded, "edit.undo", json!({}));
+        assert_eq!(loaded.surface_curve_animation, doc.surface_curve_animation);
+        let error = run(
+            &mut loaded,
+            "surface.curve.move_key",
+            &json!({"from": 5.0, "to": 4.0}),
+        )
+        .expect_err("missing key");
+        assert!(error.contains("0.05 s"), "{error}");
+        assert!(
+            run(
+                &mut loaded,
+                "surface.curve.move_key",
+                &json!({"from": 0.0, "to": 601.0})
+            )
+            .is_err()
+        );
+
+        call(
+            &mut loaded,
+            "surface.curve.remove_key",
+            json!({"time": 1.0}),
+        );
+        assert_eq!(loaded.surface_curve_animation.key_count(), 1);
+        call(&mut loaded, "surface.curve.clear_keys", json!({}));
+        assert!(loaded.surface_curve_animation.is_empty());
+        assert!(
+            run(&mut loaded, "surface.curve.clear_keys", &json!({})).is_err(),
+            "clearing an empty track is refused"
+        );
+
+        call(&mut loaded, "surface.curve.remove", json!({"id": second}));
+        assert!(loaded.surface_curves.is_empty());
+        assert!(loaded.surface_curve_animation.is_empty());
+        let error = run(
+            &mut loaded,
+            "surface.curve.set_key",
+            &json!({"time": 0.0, "visible": true}),
+        )
+        .expect_err("keying needs a curve");
+        assert!(error.contains("no surface curves"), "{error}");
+    }
+
+    #[test]
+    fn surface_curves_store_and_style_their_own_color_and_width() {
+        let mut doc = cube();
+        let report = run_with_report(
+            &mut doc,
+            "surface.curve.add",
+            &json!({
+                "face": 4,
+                "points": [[-0.3, 0.0], [-0.1, 0.35], [0.1, -0.35], [0.3, 0.0]],
+                "color": "#102030",
+                "width": 9.5
+            }),
+        )
+        .expect("add styled curve");
+        let first = report["id"].as_u64().expect("curve id") as u32;
+        let curve = doc.surface_curves.get(first).expect("first curve");
+        assert_eq!(curve.color, [16, 32, 48]);
+        assert!((curve.width - 9.5).abs() < 1e-6);
+
+        call(
+            &mut doc,
+            "surface.curve.add",
+            json!({
+                "face": 4,
+                "points": [[-0.3, 0.1], [-0.1, 0.3], [0.1, -0.3], [0.3, 0.1]]
+            }),
+        );
+        let second = doc.surface_curves.curves()[1].id;
+        let default = doc.surface_curves.get(second).expect("second curve");
+        assert_eq!(default.color, simp_core::DEFAULT_SURFACE_CURVE_COLOR);
+        assert_eq!(default.width, 4.0);
+
+        call(
+            &mut doc,
+            "surface.curve.set_style",
+            json!({"id": first, "width": 2.5}),
+        );
+        let curve = doc.surface_curves.get(first).expect("first curve");
+        assert_eq!(curve.color, [16, 32, 48], "omitted color stays unchanged");
+        assert!((curve.width - 2.5).abs() < 1e-6);
+        assert_eq!(doc.surface_curves.get(second).expect("second").width, 4.0);
+        call(
+            &mut doc,
+            "surface.curve.set_style",
+            json!({"id": second, "color": "#00ff00"}),
+        );
+        let curve = doc.surface_curves.get(second).expect("second curve");
+        assert_eq!(curve.color, [0, 255, 0]);
+        assert_eq!(curve.width, 4.0, "omitted width stays unchanged");
+
+        let before = doc.surface_curves.clone();
+        for (params, expected) in [
+            (json!({"id": first, "width": 2000.0}), "width"),
+            (json!({"id": 99, "color": "#ffffff"}), "unknown"),
+            (json!({"id": first, "color": "red"}), "#rrggbb"),
+        ] {
+            let error = run(&mut doc, "surface.curve.set_style", &params).expect_err("bad style");
+            assert!(error.contains(expected), "{error}");
+        }
+        assert_eq!(doc.surface_curves, before, "failed edits change nothing");
+
+        let depth = doc.history.depth();
+        call(
+            &mut doc,
+            "surface.curve.set_style",
+            json!({"id": first, "color": "#ff00aa"}),
+        );
+        assert_eq!(doc.history.depth(), depth + 1, "set_style is one undo step");
+        assert_eq!(
+            doc.surface_curves.get(first).expect("first").color,
+            [255, 0, 170]
+        );
+        call(&mut doc, "edit.undo", json!({}));
+        assert_eq!(doc.surface_curves, before);
+        call(&mut doc, "edit.redo", json!({}));
+        assert_eq!(
+            doc.surface_curves.get(first).expect("first").color,
+            [255, 0, 170]
+        );
+
+        let curve = doc.surface_curves.get(first).expect("first curve");
+        let own = doc.surface_curve_style_for_curve(curve, 0.0);
+        assert_eq!(
+            own,
+            simp_core::SurfaceCurveStyle {
+                visible: true,
+                opacity: 1.0,
+                color: [255, 0, 170],
+                width: 2.5,
+            }
+        );
+        call(
+            &mut doc,
+            "surface.curve.set_key",
+            json!({
+                "time": 0.0,
+                "visible": true,
+                "opacity": 1.0,
+                "color": "#0000ff",
+                "width": 6.0
+            }),
+        );
+        let curve = doc.surface_curves.get(first).expect("first curve");
+        let keyed = doc.surface_curve_style_for_curve(curve, 0.0);
+        assert_eq!(keyed.color, [0, 0, 255], "style keys override own colour");
+        assert_eq!(keyed.width, 6.0, "style keys override own width");
+
+        let path = std::env::temp_dir().join(format!(
+            "simp-tools-surface-styles-{}.simp",
+            std::process::id()
+        ));
+        call(
+            &mut doc,
+            "io.save",
+            json!({"path": path.to_str().expect("utf8")}),
+        );
+        let mut loaded = Document::default();
+        call(
+            &mut loaded,
+            "io.load",
+            json!({"path": path.to_str().expect("utf8")}),
+        );
+        assert_eq!(loaded.surface_curves, doc.surface_curves);
+        assert_eq!(loaded.surface_curve_animation, doc.surface_curve_animation);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn surface_curves_bake_into_the_mesh_and_release_push_pull_and_bevel() {
+        let mut doc = cube();
+        let error = run(&mut doc, "surface.curve.bake", &json!({})).expect_err("nothing to bake");
+        assert!(error.contains("no surface curves"), "{error}");
+        assert_eq!(doc.mesh.face_count(), 6);
+        assert_eq!(doc.history.depth(), 1, "a refused bake adds no undo step");
+
+        call(
+            &mut doc,
+            "surface.curve.add",
+            json!({
+                "face": 4,
+                "points": [[-0.3, 0.0], [-0.1, 0.35], [0.1, -0.35], [0.3, 0.0]],
+                "closed": false
+            }),
+        );
+        let curve_world = {
+            let curve = &doc.surface_curves.curves()[0];
+            let frame = simp_core::FaceFrame::of(&doc.mesh, curve.face).expect("frame");
+            curve.world_samples(frame, simp_core::SURFACE_CURVE_SEGMENTS)
+        };
+        call(&mut doc, "select.all", json!({"mode": "face"}));
+        let error = run(&mut doc, "mesh.push_pull", &json!({"distance": 0.2}))
+            .expect_err("push/pull refuses before baking");
+        assert!(error.contains("bake"), "{error}");
+        let error = run(&mut doc, "mesh.bevel", &json!({})).expect_err("bevel refuses");
+        assert!(error.contains("bake"), "{error}");
+        assert_eq!(doc.mesh.face_count(), 6);
+        assert_eq!(doc.surface_curves.len(), 1);
+        call(
+            &mut doc,
+            "surface.curve.set_key",
+            json!({"time": 0.0, "visible": true, "width": 4.0}),
+        );
+        assert_eq!(doc.surface_curve_animation.key_count(), 1);
+
+        let depth = doc.history.depth();
+        call(&mut doc, "surface.curve.bake", json!({}));
+        assert!(doc.surface_curves.is_empty(), "baking clears the curves");
+        assert!(
+            doc.surface_curve_animation.is_empty(),
+            "baking clears the curve style keys in the same undo step"
+        );
+        assert_eq!(doc.mesh.face_count(), 7, "the curve splits the top face");
+        assert_eq!(doc.mesh.boundary_edges().len(), 0, "the body stays closed");
+        assert!(validate::check(&doc.mesh).is_ok());
+        assert_eq!(doc.selection.faces.len(), 2, "the cut faces are selected");
+        for point in &curve_world {
+            assert!(
+                doc.mesh.positions().any(|p| p.distance(*point) < 1e-4),
+                "the baked mesh keeps the curve point {point:?}"
+            );
+        }
+        assert_eq!(doc.history.depth(), depth + 1, "bake is one undo step");
+
+        // Bevel runs on the baked mesh; undo returns to the baked state.
+        doc.selection.edges.insert(simp_core::EdgeId::new(0));
+        let faces = doc.mesh.face_count();
+        call(&mut doc, "mesh.bevel", json!({"width": 0.02}));
+        assert!(doc.mesh.face_count() > faces, "bevel runs after baking");
+        assert!(validate::check(&doc.mesh).is_ok());
+        call(&mut doc, "edit.undo", json!({}));
+        assert_eq!(doc.mesh.face_count(), 7, "undo keeps the baked mesh");
+        assert!(doc.surface_curves.is_empty());
+
+        // Push/pull runs on a baked face.
+        let face = *doc.selection.faces.iter().next().expect("a baked face");
+        doc.selection = Selection::faces([face]);
+        let faces = doc.mesh.face_count();
+        call(&mut doc, "mesh.push_pull", json!({"distance": 0.2}));
+        assert!(doc.mesh.face_count() > faces, "push/pull runs after baking");
+        assert_eq!(doc.mesh.boundary_edges().len(), 0, "the pull left no hole");
+        assert!(validate::check(&doc.mesh).is_ok());
+        call(&mut doc, "edit.undo", json!({}));
+        assert_eq!(doc.mesh.face_count(), 7, "undo returns to the baked mesh");
+
+        // Undoing the bake restores the curves and the refusal path.
+        call(&mut doc, "edit.undo", json!({}));
+        assert_eq!(doc.mesh.face_count(), 6, "undo removes the baked cut");
+        assert_eq!(doc.surface_curves.len(), 1, "undo restores the curve");
+        assert_eq!(
+            doc.surface_curve_animation.key_count(),
+            1,
+            "undo restores the curve style keys"
+        );
+        let error = run(&mut doc, "mesh.push_pull", &json!({"distance": 0.2}))
+            .expect_err("push/pull refuses again after undo");
+        assert!(error.contains("bake"), "{error}");
+        let error = run(&mut doc, "mesh.bevel", &json!({})).expect_err("bevel refuses again");
+        assert!(error.contains("bake"), "{error}");
+
+        call(&mut doc, "edit.redo", json!({}));
+        assert_eq!(doc.mesh.face_count(), 7, "redo bakes the curves again");
+        assert!(
+            doc.surface_curves.is_empty(),
+            "redo keeps the curves cleared"
+        );
+        assert!(validate::check(&doc.mesh).is_ok());
+    }
+
+    #[test]
+    fn a_failed_bake_leaves_the_mesh_curves_and_history_unchanged() {
+        let mut doc = cube();
+        call(
+            &mut doc,
+            "surface.curve.add",
+            json!({
+                "face": 4,
+                "points": [[-0.5, 0.5], [-0.2, 0.5], [0.2, 0.5], [0.5, 0.5]],
+                "closed": false
+            }),
+        );
+        let mesh = doc.mesh.clone();
+        let curves = doc.surface_curves.clone();
+        let selection = doc.selection.clone();
+        let depth = doc.history.depth();
+        let last = doc.last_command.clone();
+        let revision = doc.revision();
+        let error = run(&mut doc, "surface.curve.bake", &json!({}))
+            .expect_err("a curve along the face border cannot divide the face");
+        assert!(error.contains("divide a face"), "{error}");
+        assert_eq!(doc.mesh, mesh, "a failed bake keeps the mesh");
+        assert_eq!(doc.surface_curves, curves, "a failed bake keeps the curves");
+        assert_eq!(
+            doc.selection, selection,
+            "a failed bake keeps the selection"
+        );
+        assert_eq!(
+            doc.history.depth(),
+            depth,
+            "a failed bake adds no undo step"
+        );
+        assert_eq!(
+            doc.last_command, last,
+            "a failed bake keeps the last command"
+        );
+        assert_eq!(doc.revision(), revision, "a failed bake bumps no revision");
+    }
+
+    #[test]
     fn hair_transform_keys_save_and_load_through_the_registry() {
         let mut doc = cube();
         call(&mut doc, "hair.grow", json!({"count": 8}));
@@ -9339,6 +10422,115 @@ mod tests {
         doc.load_simp_bytes(&bytes, "revision.simp")
             .expect("load bytes");
         assert!(doc.revision() > loaded, "load bumps the revision");
+    }
+
+    #[test]
+    fn auto_mesh_preview_and_commit_merge_selected_pieces() {
+        let mut doc = Document::default();
+        call(&mut doc, "mesh.add_primitive", json!({"primitive": "cube"}));
+        call(
+            &mut doc,
+            "mesh.append_primitive",
+            json!({"primitive": "cube", "size": 1.0}),
+        );
+        call(&mut doc, "select.all", json!({"mode": "object"}));
+        assert_eq!(
+            doc.mesh.face_parts().iter().collect::<BTreeSet<_>>().len(),
+            2
+        );
+        let before_mesh = doc.mesh.clone();
+        let before_selection = doc.selection.clone();
+        let (preview, preview_selection) = doc
+            .preview_auto_mesh(0.25, true, 2, "quads")
+            .expect("preview");
+        assert_eq!(doc.mesh, before_mesh, "preview leaves the document alone");
+        assert_eq!(doc.selection, before_selection);
+        assert_eq!(
+            preview.face_parts().iter().collect::<BTreeSet<_>>().len(),
+            1
+        );
+        assert_eq!(preview_selection.mode, Mode::Object);
+        assert_eq!(preview_selection.faces.len(), preview.face_count());
+
+        let receipt = run_with_report(
+            &mut doc,
+            "mesh.auto_mesh",
+            &json!({"bridge_distance": 0.25, "smooth": true, "smooth_iterations": 2, "poly": "quads"}),
+        )
+        .expect("auto-mesh");
+        assert_eq!(receipt["pieces"], 2);
+        assert_eq!(receipt["bridges"], 1);
+        assert_eq!(receipt["poly"], "quads");
+        assert_eq!(doc.selection.mode, Mode::Object);
+        assert_eq!(
+            doc.mesh.face_parts().iter().collect::<BTreeSet<_>>().len(),
+            1
+        );
+        let report = check_document(&doc);
+        assert!(report.ok, "auto-mesh check: {:?}", report.problems);
+        assert_eq!(report.boundary_edges, 0);
+        assert_eq!(report.non_planar_faces, 0);
+        call(&mut doc, "edit.undo", json!({}));
+        assert_eq!(doc.mesh, before_mesh);
+        assert_eq!(doc.selection, before_selection);
+    }
+
+    #[test]
+    fn auto_mesh_poly_preference_and_errors_are_checked() {
+        let mut single = Document::default();
+        call(
+            &mut single,
+            "mesh.add_primitive",
+            json!({"primitive": "cube"}),
+        );
+        call(&mut single, "select.all", json!({"mode": "object"}));
+        let error = run(&mut single, "mesh.auto_mesh", &json!({})).expect_err("one piece");
+        assert!(error.contains("two separate pieces"), "{error}");
+
+        let mut tris = Document::default();
+        call(
+            &mut tris,
+            "mesh.add_primitive",
+            json!({"primitive": "cube"}),
+        );
+        call(
+            &mut tris,
+            "mesh.append_primitive",
+            json!({"primitive": "cube", "size": 1.0}),
+        );
+        call(&mut tris, "select.all", json!({"mode": "object"}));
+        call(
+            &mut tris,
+            "mesh.auto_mesh",
+            json!({"smooth": false, "poly": "tris"}),
+        );
+        assert!(
+            tris.selection
+                .faces
+                .iter()
+                .all(|face| tris.mesh.face_degree(*face) == 3)
+        );
+        assert!(check_document(&tris).ok);
+
+        let mut bad = Document::default();
+        call(&mut bad, "mesh.add_primitive", json!({"primitive": "cube"}));
+        call(
+            &mut bad,
+            "mesh.append_primitive",
+            json!({"primitive": "cube", "size": 1.0}),
+        );
+        call(&mut bad, "select.all", json!({"mode": "object"}));
+        assert!(run(&mut bad, "mesh.auto_mesh", &json!({"poly": "hex"})).is_err());
+        assert!(run(&mut bad, "mesh.auto_mesh", &json!({"bridge_distance": 0.0})).is_err());
+        assert!(
+            run(
+                &mut bad,
+                "mesh.auto_mesh",
+                &json!({"bridge_distance": 0.05})
+            )
+            .expect_err("gap too large")
+            .contains("bridge distance")
+        );
     }
 
     #[test]

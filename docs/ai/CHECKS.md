@@ -36,6 +36,15 @@ positions and normals is part of the same report. An empty document fails.
   distance). A closed thin shell (frill, skirt, fin, collar) with 0 boundary
   edges can still fold through itself when its thickness exceeds the local
   radius of curvature of its hem.
+- Not checked by `simp check`: posed and animated frames. Keep limbs, hair
+  and held objects (weapons, tools, props) from entering the space of other
+  geometry in every frame unless the brief specifies that contact or
+  penetration; an intended grip, foot contact or seat may touch or overlap
+  slightly and stay hidden inside the contact. Evaluate the deformed mesh at
+  every frame (or a dense sample plus every key extreme), test limb and
+  held-object triangles against the body and scene (triangle–triangle
+  crossings, vertex–triangle clearance), and fix the arm, hand, prop-bone or
+  motion range until crossings are 0 and visible surfaces keep a gap.
 - Planarity limit: 0.02 × face width, never tighter than 0.00001 m. Sculpted
   faces can exceed it; that is a real check failure, not a warning.
 - After `mesh.generate`, `boundary_edges`, `non_manifold_edges`, `flipped_edges`,
@@ -209,5 +218,8 @@ positions and normals is part of the same report. An empty document fails.
 4. Budget checked; generator/primitive `poly` chosen on purpose; report any
    deviation from the guideline.
 5. Paint/rig/card specific check fields pass (sections 4–6).
-6. Export or save; reload or re-import when the format allows; report the
+6. For a pose or clip: posed-frame clearance checks pass for limbs, hair and
+   held objects against the body and scene (intended contacts only; see
+   section 1), and `simp check` does not test posed frames.
+7. Export or save; reload or re-import when the format allows; report the
    script, model, preview, check report and any deliberate deviation.

@@ -141,8 +141,28 @@ fn metadata(id: &str) -> Option<CommandMeta> {
                     "description": "Optional paint mode for generated paint. Uses the current mode when omitted; when no mode is set, a generator that adds paint fails without it. A bad name or a mode change with paint content fails before generating. Without paint, the mode still changes only when paint is empty; use paint.mode or paint_mode with paint enabled"
                 },
                 "paint": {
-                    "type": "object",
-                    "description": "Optional generated paint: true, false, or an object with mode (pixel or vector), colors (object mapping the generator colour keys such as leaves, trunk and fruit to #rrggbb), and pattern (solid, stripes or spots; only patterns the kind offers). Omitted or false adds no paint. When enabled, mode defaults to paint_mode or the current mode and fails if no mode is set. Omitted colors and pattern use the recommended defaults for the kind. Solid paints each face region flat; stripe and spot patterns paint smooth shapes that continue across faces (Pixel samples the 3D pattern per texel with antialiasing; Vector adds editable clipped stripe and round-spot polygons). Existing paint on earlier faces stays unchanged. When the mesh has no active paint, it is unwrapped at 1024 px and only the new faces are painted"
+                    "type": "bool or object",
+                    "description": "Optional generated paint: false or omitted adds no paint; true uses the recommended colours and pattern. An object accepts mode, colors and pattern: mode is pixel or vector; colors maps the kind's three colour keys to #rrggbb colours (for example bushy_tree uses leaves, trunk and fruit, and mushroom uses cap, stem and spots); pattern is one of solid, stripes, spots, checker, scales, waves or chevrons (aliases bands, checks, shingles, wave and chevron; only patterns the kind offers). When enabled, mode defaults to paint_mode or the current mode and fails if no mode is set. Omitted colors and pattern use the recommended defaults for the kind. Solid paints each face region flat; patterned recipes paint smooth shapes that continue across faces (Pixel samples the 4x4 in-chart grid; Vector adds editable clipped polygons over the opaque face colours). Existing paint on earlier faces stays unchanged. When the mesh has no active paint, it is unwrapped at 1024 px and only the new faces are painted",
+                    "properties": {
+                        "mode": {
+                            "type": "string",
+                            "enum": ["pixel", "vector"],
+                            "description": "Optional paint mode; must agree with paint_mode when both are given"
+                        },
+                        "colors": {
+                            "type": "object",
+                            "description": "Optional map from the generator kind's colour keys to #rrggbb colour strings. Each kind has three keys; for example bushy_tree uses leaves, trunk and fruit, mushroom uses cap, stem and spots, and plant uses leaves, stem and blossom. Unknown keys fail and list the valid keys; omitted keys use the kind defaults",
+                            "additionalProperties": {
+                                "type": "string",
+                                "pattern": "^#[0-9a-fA-F]{6}$"
+                            }
+                        },
+                        "pattern": {
+                            "type": "string",
+                            "enum": simp_core::generate::GeneratorPattern::ALL.map(|pattern| pattern.name()),
+                            "description": "Optional recipe pattern; only patterns the kind offers work. Accepted aliases are bands (stripes), checks (checker), shingles (scales), wave (waves) and chevron (chevrons); omitted uses the kind's recommended pattern"
+                        }
+                    }
                 }
             }),
             example(
@@ -170,6 +190,48 @@ fn metadata(id: &str) -> Option<CommandMeta> {
                 "thickness": {"type": "float", "unit": "m", "default": 0.1}
             }),
             example("mesh.inset", json!({"thickness": 0.1})),
+        ),
+        "mesh.auto_mesh" => (
+            "snapshot",
+            vec!["selection touches at least two separate pieces"],
+            json!({
+                "bridge_distance": {
+                    "type": "float",
+                    "unit": "m",
+                    "range": [
+                        simp_core::ops::AUTO_MESH_BRIDGE_DISTANCE_MIN,
+                        simp_core::ops::AUTO_MESH_BRIDGE_DISTANCE_MAX
+                    ],
+                    "default": simp_core::ops::AUTO_MESH_BRIDGE_DISTANCE_DEFAULT,
+                    "description": "Largest surface gap in metres between facing faces of two pieces that a bridge may span. Raise it when the selected objects are farther apart than the bridge distance"
+                },
+                "smooth": {
+                    "type": "bool",
+                    "default": true,
+                    "description": "Taubin smooth the new bridge joint vertices without shrinking the shapes"
+                },
+                "smooth_iterations": {
+                    "type": "int",
+                    "range": [1, simp_core::ops::AUTO_MESH_SMOOTH_ITERATIONS_MAX],
+                    "default": simp_core::ops::AUTO_MESH_SMOOTH_ITERATIONS_DEFAULT,
+                    "description": "Taubin smoothing passes on the new bridge joint vertices; used when smooth is true"
+                },
+                "poly": {
+                    "type": "string",
+                    "enum": ["tris", "quads"],
+                    "default": "quads",
+                    "description": "Preferred poly type for the merged shape: quads keeps quads where they stay planar and splits bent quads into triangles; tris triangulates every face of the merged shape"
+                }
+            }),
+            example(
+                "mesh.auto_mesh",
+                json!({
+                    "bridge_distance": 0.25,
+                    "smooth": true,
+                    "smooth_iterations": 2,
+                    "poly": "quads"
+                }),
+            ),
         ),
         "mesh.bevel" => (
             "snapshot",
@@ -251,37 +313,37 @@ fn metadata(id: &str) -> Option<CommandMeta> {
             json!({
                 "shape": {
                     "type": "string",
-                    "enum": ["line", "rect", "circle", "arc", "polyline"],
+                    "enum": ["line", "rect", "circle", "arc", "bezier", "polyline"],
                     "default": "rect",
-                    "description": "line: two points with close false (or three or more points with close true); rect: two opposite corners; circle: centre and one rim point; arc: centre, start point and end point; polyline: points in order"
+                    "description": "line: two points with close false (or three or more points with close true); rect: two opposite corners; circle: centre and one rim point; arc: centre, start point and end point; bezier: exactly four points, start, two handles and end point (sampled into straight edges); polyline: points in order"
                 },
                 "plane_origin": {
                     "type": "vec3",
                     "unit": "m",
                     "default": [0.0, 0.0, 0.0],
-                    "description": "A point on the drawing plane; used by rect, circle and arc (line and polyline do not check points against it)"
+                    "description": "A point on the drawing plane; used by rect, circle, arc and bezier (line and polyline do not check points against it)"
                 },
                 "plane_normal": {
                     "type": "vec3",
                     "default": [0.0, 1.0, 0.0],
-                    "description": "Plane normal; used by rect, circle and arc. Line and polyline do not check points against it, but it must be non-zero"
+                    "description": "Plane normal; used by rect, circle, arc and bezier. Line and polyline do not check points against it, but it must be non-zero"
                 },
                 "points": {
                     "type": "vec3[]",
                     "unit": "m",
                     "min_items": 2,
-                    "description": "World points in metres. Rect, circle and arc points must lie on the plane; line and polyline can cross several faces. A closed shape (rect, circle, or line/polyline with close true) leaves the new faces inside it selected; an open line or arc leaves the new faces it cut selected"
+                    "description": "World points in metres. Rect, circle, arc and bezier points must lie on the plane; line and polyline can cross several faces. A closed shape (rect, circle, or line/polyline/bezier with close true) leaves the new faces inside it selected; an open line, arc or bezier leaves the new faces it cut selected"
                 },
                 "segments": {
                     "type": "int",
                     "range": [3, 64],
                     "default": 8,
-                    "description": "Circle sides or arc steps"
+                    "description": "Circle sides, arc steps or Bezier steps"
                 },
                 "close": {
                     "type": "bool",
                     "default": true,
-                    "description": "Join the last point to the first for line and polyline; ignored by rect, circle and arc. Default true: a two-point line needs close false, because a closed path needs at least three points"
+                    "description": "Join the last point to the first for line, polyline and bezier (a closed bezier adds one straight edge from end to start); ignored by rect, circle and arc. Default true: a two-point line needs close false, because a closed path needs at least three points"
                 },
                 "separate": {
                     "type": "bool",
@@ -301,6 +363,105 @@ fn metadata(id: &str) -> Option<CommandMeta> {
                     "separate": false
                 }),
             ),
+        ),
+        "surface.curve.add" => (
+            "snapshot",
+            vec!["the face exists and the curve stays on that face"],
+            json!({
+                "face": {"type": "int", "range": [0u32, 4_294_967_295u32], "description": "Face index that owns the curve; no mesh topology changes"},
+                "points": {
+                    "type": "vec2[]",
+                    "min_items": 4,
+                    "description": "Exactly four [u, v] control points in face-local coordinates: start, two handles and end. The frame origin is the face centroid, u runs along the face's first edge and v is face normal cross u. The sampled curve must stay inside that face"
+                },
+                "closed": {"type": "bool", "default": false, "description": "Join the end point to the start point with a straight closing edge; the closing edge must also stay inside the face"},
+                "color": {"type": "string", "default": "#ff3746", "description": "Optional line colour as #rrggbb for this curve; used when no surface curve style keys exist"},
+                "width": {"type": "float", "range": [0.0, 1024.0], "unit": "px", "default": 4.0, "description": "Optional line width in pixels for this curve; used when no surface curve style keys exist"}
+            }),
+            example(
+                "surface.curve.add",
+                json!({
+                    "face": 4,
+                    "points": [[-0.3, 0.0], [-0.1, 0.35], [0.1, -0.35], [0.3, 0.0]],
+                    "closed": false,
+                    "color": "#ff3746",
+                    "width": 4.0
+                }),
+            ),
+        ),
+        "surface.curve.remove" => (
+            "snapshot",
+            vec!["a surface curve with that id exists"],
+            json!({
+                "id": {"type": "int", "description": "Stable surface curve id returned by surface.curve.add"}
+            }),
+            example("surface.curve.remove", json!({"id": 1})),
+        ),
+        "surface.curve.set_style" => (
+            "snapshot",
+            vec!["a surface curve with that id exists"],
+            json!({
+                "id": {"type": "int", "description": "Stable surface curve id returned by surface.curve.add"},
+                "color": {"type": "string", "description": "Optional line colour as #rrggbb; omitted keeps the curve's colour"},
+                "width": {"type": "float", "range": [0.0, 1024.0], "unit": "px", "description": "Optional line width in pixels; omitted keeps the curve's width"}
+            }),
+            example(
+                "surface.curve.set_style",
+                json!({"id": 1, "color": "#ff3746", "width": 10.0}),
+            ),
+        ),
+        "surface.curve.bake" => (
+            "snapshot",
+            vec![
+                "at least one surface curve exists",
+                "every curve can split its face",
+            ],
+            json!({}),
+            plain("surface.curve.bake"),
+        ),
+        "surface.curve.set_key" => (
+            "snapshot",
+            vec!["at least one surface curve exists"],
+            json!({
+                "time": {"type": "float", "unit": "s", "range": [0.0, 600.0]},
+                "visible": {"type": "bool", "description": "Optional visible flag; false hides every surface curve from this key onward"},
+                "opacity": {"type": "float", "range": [0.0, 1.0], "description": "Optional line opacity; fades between keys"},
+                "color": {"type": "string", "description": "Optional line colour as #rrggbb; interpolates between keys"},
+                "width": {"type": "float", "range": [0.0, 1024.0], "unit": "px", "description": "Optional line width in pixels; interpolates between keys"}
+            }),
+            example(
+                "surface.curve.set_key",
+                json!({
+                    "time": 4.0,
+                    "visible": true,
+                    "opacity": 1.0,
+                    "color": "#ff3746",
+                    "width": 10.0
+                }),
+            ),
+        ),
+        "surface.curve.remove_key" => (
+            "snapshot",
+            vec!["a surface curve style key exists within 0.05 s of time"],
+            json!({
+                "time": {"type": "float", "unit": "s", "range": [0.0, 600.0]}
+            }),
+            example("surface.curve.remove_key", json!({"time": 4.0})),
+        ),
+        "surface.curve.move_key" => (
+            "snapshot",
+            vec!["a surface curve style key exists within 0.05 s of from"],
+            json!({
+                "from": {"type": "float", "unit": "s", "range": [0.0, 600.0], "description": "Current key time to find; the nearest key within 0.05 s moves"},
+                "to": {"type": "float", "unit": "s", "range": [0.0, 600.0], "description": "New key time; a key already within 0.0001 s at this time is replaced"}
+            }),
+            example("surface.curve.move_key", json!({"from": 0.0, "to": 1.0})),
+        ),
+        "surface.curve.clear_keys" => (
+            "snapshot",
+            vec!["surface curve style keys exist"],
+            json!({}),
+            plain("surface.curve.clear_keys"),
         ),
         "mesh.split_face" => (
             "snapshot",
@@ -1750,13 +1911,18 @@ pub fn manual_md() -> String {
     out.push_str("- The first-run start screen offers the same six base shapes as the\n  Model shelf (cube, plane, cylinder, cone, icosphere, quadsphere) plus\n  Generate… and Import. Generate… or the panel's Generate button shows only\n  the Generator section; N, a mode change or choosing another tool restores\n  the full right panel. The Settings menu holds the selection-button\n  icon-only option, tool shortcuts, and About links to Ko-fi, GitHub and\n  Freebuff (\"Made with Freebuff\").\n");
     out.push_str("- Cloth and Hair are Model tools after the rail separator with shortcuts\n  C and H. Their options live in the bottom shelf: clicking a shape in the\n  viewport selects its piece and makes cloth or grows hair with those\n  settings, while selected shapes can still use the shelf buttons. Default\n  Model shortcuts: Select A, Move G, Size S, Rotate R, Draw D, Slice X,\n  Push/Pull P, Extrude E, Inset I, Bevel B, Loop cut L, Cloth C, Hair H.\n  Delete uses the fixed Del key and is not rebindable. Settings from older\n  versions receive the new Model defaults while keeping custom keys.\n\n");
     out.push_str("## Selection model\n\n");
-    out.push_str("- `select.all` chooses a mode: `vert`, `edge`, `face` (default) or\n  `object`. Other select commands grow, shrink, invert, clear, or expand a\n  linked/loop/ring selection in the current mode. `select.faces` selects\n  faces by world normal axis (`by: \"normal\"`, `axis` +X..-Z,\n  `tolerance_deg` 0..=90, default 10) or by exact face index\n  (`by: \"index\"`, `indices`); `extend: true` adds to the current face\n  selection. In the app, the Object,\n  Vertex, Edge and Face shelf buttons convert the current selection:\n  faces become their edges or corners, edges become touching faces or end\n  corners, corners become touching faces, and Object expands to whole pieces.\n");
+    out.push_str("- `select.all` chooses a mode: `vert`, `edge`, `face` (default) or\n  `object`. Other select commands grow, shrink, invert, clear, or expand a\n  linked/loop/ring selection in the current mode. `select.faces` selects\n  faces by world normal axis (`by: \"normal\"`, `axis` +X..-Z,\n  `tolerance_deg` 0..=90, default 10) or by exact face index\n  (`by: \"index\"`, `indices`); `extend: true` adds to the current face\n  selection. In the app, the Object,\n  Vertex, Edge and Face shelf buttons convert the current selection:\n  faces become their edges or corners, edges become touching faces or end\n  corners, corners become touching faces, and Object expands to whole pieces.\n  Adding an object from the Model shelf, the Generator panel or the first-run\n  start screen switches the app's Selection Mode to Object.\n");
     out.push_str("- Mesh edit commands act on the current selection unless a command\n  says otherwise. `hair.grow` uses selected faces, or every face when no face\n  is selected. Whole-object Move/Size/Rotate (`mesh.transform`) also moves\n  hair only when the selection covers every mesh vertex.\n");
     out.push_str("- Partial mesh edits leave hair fixed; re-grow or trim after a large\n  surface change.\n\n");
     out.push_str("## Mesh edit semantics\n\n");
     out.push_str("- `mesh.add_primitive` replaces the whole mesh and clears the\n  selection. `size` is the cube edge length, plane side length on X and Z,\n  cylinder or cone height (base radius is half of `size`), or sphere diameter.\n  Cube, icosphere and quadsphere are centred on the origin and span\n  `-size/2..size/2` on Y; the plane lies at y = 0 facing +Y; cylinder and cone\n  stand on y = 0 around the Y axis with their base centre at the origin. All\n  are centred on X and Z. To ground a cube or sphere, select it with\n  `select.all` and move it up by `size/2` with `mesh.transform`.\n");
     out.push_str("- `mesh.append_primitive` keeps the current mesh and adds a primitive.\n  Without `translate`, a non-empty mesh places the new shape to the right\n  (+X) of the existing bounds with a gap of 0.05 m (or 10% of `size` when\n  larger) and moves the new shape so its lowest point is at y = 0; an empty\n  mesh uses the normal primitive origin placement. With `translate: [x, y, z]`,\n  the new shape moves by those metres from its normal origin placement.\n  `size` must be greater than 0. The new faces become the selection, so\n  `mesh.transform` moves, rotates or scales only that part. Existing\n  vertices, hair, sculpt mask, paint and rig stay valid: new faces get free\n  UV cells and new vertices follow the root bone when a rig exists. One\n  undo step adds the part. Use it for multi-part props such as a chair with\n  separate legs, seat and back.\n");
-    out.push_str("- `mesh.draw` takes world points in metres. `line`: start and end (a\n  two-point line needs `close: false`; closed paths need at least three\n  points); `rect`: two opposite corners; `circle`: centre and one rim point;\n  `arc`: centre, start and end; `polyline`: points in order. `rect`, `circle`\n  and `arc` points must lie on the plane through `plane_origin` with\n  `plane_normal`; `line` and `polyline` do not check points against that\n  plane, but `plane_normal` must still be non-zero. `segments` sets circle\n  sides or arc steps. `close` joins the last point to the first for `line`\n  and `polyline` (default true). A closed shape leaves the new faces inside\n  it selected; an open line or arc leaves the new faces it cut selected.\n  `separate: true` gives each side of a seam that runs around the body its\n  own copy, so the parts come apart.\n");
+    out.push_str("- `mesh.auto_mesh` merges the pieces touched by the selected faces\n  into one connected shape and leaves unselected pieces unchanged.\n  `bridge_distance` is the largest surface gap in metres between facing\n  faces of two pieces that a bridge may span (0.001..=10, default 0.25);\n  each bridge cuts a small opening into a facing face on each side and joins\n  the openings with quads where the loops line up and triangles where they\n  do not, choosing the closest facing pair within the bridge distance. If\n  no facing pair is close enough, the closest pair of faces within the\n  bridge distance is bridged instead. Touching pieces get a small recessed\n  opening so the bridge has positive length. A larger gap is refused.\n  `smooth` (default true) Taubin smooths the new bridge joint vertices for\n  `smooth_iterations` passes (1..=8, default 2). `poly` is `quads` (default;\n  keep quads where they stay planar and split bent quads and n-gons into\n  triangles) or `tris` (triangulate every face of the merged shape). One\n  undo step merges the pieces; the merged shape becomes the selection in\n  Object mode and surface curves must be baked first. In the app, adding an\n  object from the Model shelf, the Generator panel or the first-run start\n  screen switches the Selection Mode to Object. When two or more separate pieces\n  are selected, right-clicking the viewport offers Auto-mesh; its dialog\n  opens with a live preview, bridge distance, Smooth joins, smoothing\n  iterations and Tris/Quads poly type controls. Apply merges the objects as\n  one undo step; Cancel or Escape closes it unchanged.\n");
+    out.push_str("- `mesh.draw` takes world points in metres. `line`: start and end (a\n  two-point line needs `close: false`; closed paths need at least three\n  points); `rect`: two opposite corners; `circle`: centre and one rim point;\n  `arc`: centre, start and end; `bezier`: exactly four points (start, two\n  handles and end); `polyline`: points in order. `rect`, `circle`, `arc` and `bezier` points\n  must lie on the plane through `plane_origin` with `plane_normal`; `line`\n  and `polyline` do not check points against that plane, but `plane_normal`\n  must still be non-zero. `segments` sets circle sides, arc steps or Bezier\n  steps; a Bezier curve becomes that many straight mesh edges (3 to 64,\n  default 8). `close` joins the last point to the first for `line`, `polyline`\n  and `bezier` (default true); a closed Bezier adds one straight edge from\n  its end to its start. A closed shape leaves the new faces inside it\n  selected; an open line, arc or Bezier leaves the new faces it cut selected.\n  `separate: true` gives each side of a seam that runs around the body its\n  own copy, so the parts come apart.\n");
+    out.push_str(&format!(
+        "- `surface.curve.add` stores a cubic Bezier curve on one face in\n  face-local coordinates without changing mesh topology. `points` has\n  exactly four `[u, v]` control points (start, two handles and end). The\n  frame origin is the face centroid, `u` runs along the face's first edge\n  and `v` is the face normal cross `u`; the sampled curve must stay inside\n  that face. `closed` joins the end to the start with a straight edge.\n  Each curve carries its own `color` (`#rrggbb`, default `#ff3746` red) and\n  `width` (0..=1024 px, default 4 px); `surface.curve.add` accepts optional\n  `color` and `width`, and `surface.curve.set_style` changes one curve's own\n  colour and width by `id`, keeping omitted fields.\n  `surface.curve.remove` removes one curve by `id`. `surface.curve.bake`\n  splits every face along its surface curves into straight mesh edges ({}\n  segments per curve), clears all surface curves and their style keys and leaves the faces made\n  by the last split selected. Baking is one undo step; undo restores the\n  old mesh and the curves. If any curve cannot be baked, nothing changes.\n  Open curves that end inside their face get one straight edge from each\n  end to the nearest face border point. Curves save in the optional\n  `surface_curves` field, keeping curve ids. While any surface curve\n  exists, `mesh.push_pull` and `mesh.bevel` refuse and ask to bake the\n  curves first, and run again after baking; other in-place edits that\n  change face or vertex counts or invalidate a curve also refuse, while\n  `mesh.append_primitive` and `mesh.generate` append new faces and keep\n  existing curves. In the app, Draw > Bezier stores a curve on the clicked\n  face without splitting it, Select clicks a front-facing curve to pick\n  it, Delete removes the picked curve, curves draw over the viewport in\n  Model and Animate mode (following the posed mesh in Animate mode), and\n  the Model shelf shows Bake curves while curves exist. Picking a curve\n  also shows width and colour controls in the Model shelf for that curve's\n  own style; a width drag or colour picker session commits one\n  `surface.curve.set_style` undo step, and the picked curve previews its own\n  colour and width with white endpoint handles in Model mode. In Animate mode, without style keys, the viewport previews each curve's own colour and width; the shelf shows curve visible, opacity, colour and width fields with Set Curve Key, Remove Curve Key and Clear Curve Keys while curves exist; editing a field previews the document-wide style and pauses playback, and Set Curve Key stores all four values at the playhead. `surface.curve.set_key`\n  stores one document-wide style key for every surface curve at `time`\n  (0..=600 s): optional `visible`, `opacity` 0..=1, `color` `#rrggbb` and\n  `width` 0..=1024 px; omitted fields keep the style sampled at `time`.\n  Default style is visible, opaque, `#ff3746` red and 4 px wide. When there\n  are no style keys, each curve draws in its own colour and width (visible\n  and opaque); while style keys exist, the sampled style overrides colour and\n  width for every curve. Opacity, colour and width interpolate linearly\n  between keys while visibility holds from each key until the next, and the\n  first and last key hold before and after the track. A key within 0.0001 s of `time` is replaced.\n  `surface.curve.remove_key` removes the nearest key within 0.05 s; `surface.curve.move_key` retimes that nearest key to a new time (replacing a key already at the target time);\n  `surface.curve.clear_keys` clears them all. Keys save in the optional\n  `surface_curve_animation` field, removing the last curve or baking clears\n  them, and Animate mode previews each curve's own colour and width when\n  there are no style keys, or the sampled style at the playhead when keys\n  exist. In the app, surface curve style keys draw as violet dots on the bottom row of the Animate timeline (hidden keys draw as hollow rings); click a dot to jump to its time and drag it to retime with snapping. `simp shot` draws visible surface curves over stills and animation\n  frames with each curve's own colour and width (or the sampled style when\n  keys exist) at the frame time, following the posed mesh and hiding samples behind mesh\n  geometry; when a tessellation preview is active (`tessellation_level > 0`),\n  shots skip curves because the preview has different face IDs, so bake the\n  curves or lower the level to export them.\n",
+        simp_core::SURFACE_CURVE_SEGMENTS
+    ));
     out.push_str("- `mesh.extrude` moves the selected faces along their area-weighted\n  region normal: positive `distance` pulls out and negative pushes in. Use a\n  non-zero distance: zero leaves zero-area side faces and fails `simp check`.\n  The moved top faces stay selected. `mesh.bevel` and `mesh.loop_cut` need\n  selected edges, not faces: after `mesh.extrude`, run `select.all` with\n  `mode: \"edge\"` before `mesh.bevel`.\n");
     out.push_str("- `mesh.push_pull` moves only the selected faces and adds a ring of\n  side faces around them. The new walls lie coplanar with the neighbouring\n  sides, so a box pushed on one axis is no longer six faces: pushing one face\n  by index after that moves only that face and leaves the coplanar walls\n  behind, which makes a cross-shaped solid. Select every coplanar face with\n  `select.faces` `by: \"normal\"` (it scans the whole mesh), or push each axis\n  while that box is the only geometry; use `by: \"index\"` for a one-face cap\n  such as a cylinder end. Pushing a face with a negative distance sinks it\n  into the solid and keeps the old rim.\n");
     out.push_str("- `mesh.transform` `scale` is one positive uniform float (no\n  non-uniform scale). `pivot: \"selection\"` (default) rotates and scales\n  about the average of the selected vertex positions, not the bounds centre;\n  `pivot: \"origin\"` uses the world origin. `translate` adds metres in world\n  space either way.\n\n");
@@ -1798,7 +1964,7 @@ pub fn manual_md() -> String {
     out.push_str("- Default background values are the material base colour (#ced7e5),\n  roughness 0.65, metalness 0, height 0.5, occlusion 1 (white) and emissive\n  black (#000000). Height bakes to a tangent-space normal map in glTF/OpenGL\n  convention (+X right, +Y up; flat normals are 128, 128, 255). `paint.unwrap`\n  or another mesh topology change clears\n  stale paint. `mesh.generate` and `mesh.append_primitive` keep existing paint\n  and pack new faces into free atlas cells of their own, so old painted faces\n  and layers stay untouched; when the atlas has no free space for every new\n  face the command fails and asks for a higher paint resolution. Free margins\n  and cell size shrink on small 64 px atlases, where new cells can sit next\n  to old charts with little or no padding.\n");
     out.push_str("- In the app, Paint mode shows a UV Editor beside the model. Brush, Erase,\n  Fill and Pick work on the model faces and directly in the UV Editor. The UV\n  Editor shows the active channel texture and a live preview while either one\n  is painted. In the browser demo, Auto unwrap uses box projection; the hover\n  hint and Paint panel note say full unwrap is only in the Release version.\n");
     out.push_str("- Vector mode stores flat paint as closed filled shapes and linear or\n  radial gradients in 18 layers: `base`, `roughness`, `metalness`, `height`,\n  `occlusion` and `emissive`, three layers each. `paint.shape.add` appends\n  one or more shape inputs (`circle`, `ellipse`, `rect` or `polygon`) as one\n  undo step and reports `added` ids; `paint.shape.update` replaces one shape\n  by id, `paint.shape.remove` deletes it, and `paint.shape.pick` returns the\n  topmost shape under a UV point without an undo step. Colour channels use\n  `color` (`#rrggbb`) and scalar channels use `value` (0..=1); gradients have\n  2..=8 stops. There are no strokes, widths, text, filters, holes, clip paths\n  or mesh warp. In Vector mode `paint.stroke`, `paint.fill` and `paint.mirror`\n  fail with a Pixel-only message; shape commands need unwrapped Vector paint.\n  `paint.set` edits layer names, blends and opacity in either mode.\n");
-    out.push_str("- Painted documents save as a `simp` ZIP container with `doc.json`,\n  `meta.json` and layer PNGs under `tex/`; unpainted documents stay JSON.\n  Vector documents save `doc.json`, `meta.json`, source `vector.json` and\n  `preview.png`, with no `tex/` entries and no texture fields. Plain mode-only\n  files carry top-level `paint_mode`. Older 4-channel painted files still load\n  with empty occlusion and emissive channels. `io.export` embeds base colour,\n  metallic-roughness (ORM with occlusion in R when occlusion is painted),\n  baked normal and optional emissive PNGs in GLB with `TANGENT` and writes OBJ\n  `vt` plus texture maps (including `map_Ke` when emissive is painted) when\n  paint is active and matches the exported mesh. Vector exports accept\n  `bake_resolution` from 64 to 8192, defaulting to the preview resolution;\n  larger bakes are offline CPU work and never change the stored preview size.\n  `io.export_vector_uvs` writes `uv.svg`, one SVG per non-empty layer under\n  `layers/<channel>/<layer>.svg`, export manifest `vector.json` and\n  `preview.png`; it needs an unwrapped Vector document and follows the same\n  loss warning and `confirm_loss` flow.\n\n");
+    out.push_str("- Painted documents save as a `simp` ZIP container with `doc.json`,\n  `meta.json` and layer PNGs under `tex/`; unpainted documents stay JSON.\n  Vector documents save `doc.json`, `meta.json`, source `vector.json` and\n  `preview.png`, with no `tex/` entries and no texture fields. Plain mode-only\n  files carry top-level `paint_mode`. Older 4-channel painted files still load\n  with empty occlusion and emissive channels. `io.export` embeds base colour,\n  metallic-roughness (ORM with occlusion in R when occlusion is painted),\n  baked normal and optional emissive PNGs in GLB with `TANGENT` and writes OBJ\n  `vt` plus texture maps (including `map_Ke` when emissive is painted) when\n  paint is active and matches the exported mesh. Vector exports accept\n  `bake_resolution` from 64 to 8192, defaulting to the preview resolution;\n  larger bakes are offline CPU work and never change the stored preview size.\n  `io.export_vector_uvs` writes `uv.svg`, one SVG per non-empty layer under\n  `layers/<channel>/<layer>.svg`, export manifest `vector.json` and\n  `preview.png`; it needs an unwrapped Vector document and follows the same\n  loss warning and `confirm_loss` flow. `io.export` bakes Vector paint into fixed\n  PNG maps (Baked UVs); `io.export_vector_uvs` keeps editable polygon shapes\n  as SVG (Keep Poly Shapes); `io.export_impostor` ignores paint and keeps\n  only the flat mesh colour and hair.\n\n");
     out.push_str("## Procedural generators\n\n");
     let kinds = simp_core::generate::KINDS
         .iter()
@@ -1809,7 +1975,7 @@ pub fn manual_md() -> String {
         "- `mesh.generate` adds a deterministic procedural base beside the\n  current model (or replaces an empty document). Kinds are {kinds}.\n"
     ));
     out.push_str("- The same `kind`, `seed`, `size` and `poly` always give the same\n  mesh. `poly` is `low` (default, game-ready; same output as earlier SIMP\n  versions) or `high` (twice the tube and cone sides, one more ellipsoid\n  subdivision, twice the shell ribs). `mesh.add_primitive` and\n  `mesh.append_primitive` also take `poly`: high gives the plane a 4x4 grid,\n  cylinder and cone 32 sides, icosphere subdivision 2 and quadsphere\n  subdivision 3; the cube is unchanged. High-poly shapes also pass\n  `simp check` and stay under the low-poly triangle budget guidelines in\n  `docs/ai/CHECKS.md`.\n");
-    out.push_str("- `mesh.generate` accepts optional `paint_mode` (`pixel` or `vector`).\n  A bad name fails before generating. A mode change with paint content fails\n  with the `paint.mode` lock message; empty unwrapped paint keeps its UV\n  layout, and an unset document adopts the requested mode in the same undo\n  step. When omitted, the current mode stays. A call without `paint` still\n  generates without adding paint.\n- Generator paint uses optional `paint`: `false` or omitted adds no paint,\n  `true` uses the recommended colours and pattern, and an object takes\n  `mode` (`pixel` or `vector`), `colors` (an object keyed by the kind's\n  colour keys, using `#rrggbb`) and `pattern` (`solid`, `stripes` or `spots`).\n  Each kind has three labelled colours with recommended defaults; for example\n  mushroom uses `cap`, `stem` and `spots`, and bushy_tree uses `leaves`,\n  `trunk` and `fruit`. Omitted colours and pattern use those defaults. Unknown\n  colour keys, bad colours, unsupported patterns, a missing mode or a locked\n  mode change fail before generating. Paint is applied to the Base layer of\n  the new faces. Solid paints each face region flat. Stripe and spot\n  patterns use one 3D frame so their shapes continue across face edges:\n  Pixel rasterizes the pattern per texel with antialiasing, and Vector adds\n  editable polygons clipped to face charts (stripe bands and smooth\n  round-spot outlines over the opaque face colours). Old faces and their\n  paint stay unchanged, and generating a painted shape on an empty document\n  is one undo step.\n");
+    out.push_str("- `mesh.generate` accepts optional `paint_mode` (`pixel` or `vector`).\n  A bad name fails before generating. A mode change with paint content fails\n  with the `paint.mode` lock message; empty unwrapped paint keeps its UV\n  layout, and an unset document adopts the requested mode in the same undo\n  step. When omitted, the current mode stays. A call without `paint` still\n  generates without adding paint.\n- Generator paint uses optional `paint`: `false` or omitted adds no paint,\n  `true` uses the recommended colours and pattern, and an object takes\n  `mode` (`pixel` or `vector`), `colors` (an object keyed by the kind's\n  colour keys, using `#rrggbb`) and `pattern` (`solid`, `stripes`, `spots`,\n  `checker`, `scales`, `waves` or `chevrons`; `bands`, `checks`, `shingles`,\n  `wave` and `chevron` are accepted aliases).\n  Each kind has three labelled colours with recommended defaults; for example\n  mushroom uses `cap`, `stem` and `spots`, and bushy_tree uses `leaves`,\n  `trunk` and `fruit`. Omitted colours and pattern use those defaults. Unknown\n  colour keys, bad colours, unsupported patterns, a missing mode or a locked\n  mode change fail before generating. Paint is applied to the Base layer of\n  the new faces. Solid paints each face region flat. Every patterned recipe\n  uses one 3D frame so its shapes continue across face edges: stripes use\n  diagonal bands, spots use jittered round discs, checker uses a 3x3x3 grid\n  of alternating primary and secondary cells, and scales use a dense lattice of\n  overlapping round scale discs in primary, secondary and accent colours (fish, snake,\n  shell and building kinds offer scales; the `shingles` alias selects the\n  same pattern). Waves and chevrons fold horizontal bands over a diagonal\n  driver coordinate: waves ripple twice across it with a triangle wave, and\n  chevrons bend at a straight seam. Pixel rasterizes the pattern per texel\n  with antialiasing, and Vector adds editable polygons clipped to face charts\n  (stripe, wave and chevron bands, checker cells and smooth round-spot and\n  scale outlines over the opaque face colours). Old faces and their paint\n  stay unchanged, and generating a painted shape on an empty document is one\n  undo step.\n");
     out.push_str("- Results sit on the ground (lowest point at y = 0), use closed outward\n  parts, and pass `simp check`. `size` is clamped to 0.05..=100 m.\n  `spiral_shell` is a flat coiled shell lying about Y (spiral in XZ,\n  thickness on Y; 142 faces in low poly, about 0.5–0.6 m across and 0.29 m\n  thick at size 1, seed changes the coil); rotate it upright to read as a\n  spiral shell from the side.\n  `bushy_tree` is the former `tree` (the `tree` id still works as an alias).\n  Seeds change shape, proportions, details and, where applicable, part counts\n  of every kind, not only small jitter. `leafy_tree` builds a bare trunk, four to six main\n  branches with forks and a top leader; branch count, trunk height, branch\n  angles, spread, forks and leaf length, curl, roughness, stiffness and tint\n  all follow the seed. Its foliage is grown on the branch-end faces with the\n  Hair Leaves model (96 guides, 4 segments), so its leaves are a normal hair\n  layer that can be keyed and groomed. On an empty document it installs\n  that hair and its settings; on a non-empty document an empty hair layer\n  adopts them, while a populated layer keeps its settings and gains the\n  new guides up to the 1024 guide cap only when it already uses the Leaves\n  model. A populated layer of another model is refused so the foliage does\n  not change model; clear the hair first. The generated hair moves with the\n  shape when it is placed beside an existing model.\n");
     out.push_str("- Furry quadrupeds (`quadruped`, `dog`, `cat`, `bear`, `fox`, `koala`,\n  `capybara`), `biped`, `biped_sasquatch` and `carpet` (a low shag rug with\n  fringe) grow a Fur hair layer with the Hair > Fur model. Furry creatures\n  grow   fur on body faces that do not look down at the ground and keep eyes and\n  noses bare; `carpet` grows fur on upward-facing faces. `biped_man`,\n  `biped_woman` and `biped_alien` stay bare, and `carpet` is the only\n  furnishing and everyday object that grows fur. On an empty document the fur is installed with\n  its settings; on a non-empty document an empty hair layer adopts it, a\n  populated Fur layer keeps its settings and gains the new guides up to the\n  1024 guide cap, and a populated layer of another model is refused so the\n  generated fur does not change model; clear the hair first. The generated\n  fur moves with the shape when it is placed beside an existing model.\n");
     out.push_str("- On a non-empty model, the new shape is placed beside the existing\n  +X bounds by the same rule as `mesh.append_primitive` without `translate`\n  (gap 0.05 m, or 10% of `size` when larger; X only, so its lowest point\n  stays at y = 0 and z is unchanged) and its new faces become the selection.\n  `mesh.generate` has no `translate` param: translate the selection to cancel\n  that offset before scaling or positioning the shape. Existing geometry,\n  hair, mask, paint, rig, pose and keyframe paths stay. New vertices start\n  unmasked; with a rig they follow the root bone. New faces get their own\n  non-overlapping atlas cells in free UV space, with margins around old charts\n  when they fit, so existing painted faces and layers stay. When the free\n  space cannot fit every new face, the command fails and suggests a higher\n  paint resolution or a fresh unwrap. The live tessellation preview resets.\n  One undo step restores the previous model.\n");
@@ -1823,9 +1989,9 @@ pub fn manual_md() -> String {
     out.push_str("- Call commands from a script and check the exit status and\n  `--json` result: `simp run script.json --doc model.simp --json`.\n");
     out.push_str("- Probe one command on a fresh document with\n  `simp cmd <id> --param value ...`, or load a saved document with\n  `simp cmd --doc model.simp <id> ...` (the file is not changed).\n");
     out.push_str("- Run `simp check model.simp [--json]` to check topology, face\n  planarity, flipped or inside-out normals, zero-volume closed shells,\n  loose vertices, hair counts, rig bones and skin weights (unweighted\n  vertices and weight sums not 1), finite positions/normals and zero-area\n  triangles. An empty document fails. Open meshes and n-gons are reported\n  as counts; it exits 1 on a problem. `--json` includes `bounds_min`,\n  `bounds_max` and `dimensions` as `[x, y, z]` metres for the checked mesh\n  (`dimensions` is `bounds_max - bounds_min`; hair is not counted; all three\n  are `null` when the mesh has no vertices).\n  `simp check model.simp --card` also bakes the default 8 x 4 imposter card,\n  draws mesh and card from 16 directions at a fixed size and adds a `card`\n  object to `--json`: mean\n  pixel difference under 4/255, fewer than 1.5% of pixels differ by more\n  than 32, every cell has coverage, alpha and normal agree, JSON sizes\n  match the PNGs, the exported folder and both shaders verify, and the\n  parallax shift stays inside its clamp.\n");
-    out.push_str("- Render a headless preview with `simp shot model.simp --view iso --out\n  shot.png`. Views are `iso` (default), `front`, `back`, `left`, `right`,\n  `top` and `bottom`. The PNG is 1280×800 and uses the same grid, lighting,\n  material colour, tessellation preview, paint and hair as the app viewport.\n  A saved non-rest pose is applied when its vertex count matches the preview\n  mesh, and hidden parts are skipped. Add `--time T` (0..=600 s) to evaluate\n  keyed bone paths from rest at T and sample hair, part visibility and the\n  camera at T. If the\n  file has camera keys, they set the camera at T instead of `--view`, so the\n  framing does not auto-zoom; without camera keys, `--view` frames the\n  visible posed mesh. `--time` needs at least one keyed bone path, hair key, camera key\n  or part visibility key. Without `--time`, the saved pose and `--view`\n  framing stay unchanged and visible parts are sampled at 0 s.\n  `--out` must not be the input `.simp` file. For a native animation, add\n  `--fps FPS --duration SECONDS` (1..=240 fps, greater than 0 and at most\n  600 s, no `--time`). `--out` may be a new or empty folder for a PNG frame\n  sequence (`frame_000000.png` and so on), a `.apng`/`.png` file for an\n  animated PNG, or an `.avi` file for an MJPEG AVI. Frames sample bones from\n  rest, hair keys and part visibility at each frame time; camera keys set\n  the camera at each time, and without camera keys the first frame's `--view`\n  framing is held so the clip does not auto-zoom. No temporary `.simp` files\n  or external ffmpeg are used; frames are streamed and staged atomically.\n  The file needs a keyed bone path, hair key, camera key or part visibility key.\n  Hair keys also make a file valid for `--time` and `--fps --duration`.\n  `simp shot` opens no window, prints `wrote <path>\n  (1280x800)` for a still or `wrote <path> (<n> PNG/APNG/MJPEG AVI frames,\n  1280x800, ... fps, ... s)` for an animation, writes nothing on failure and\n  exits 1 for a missing or empty file, bad view, bad time, bad fps or\n  duration, unsupported output, same-path output or render error.\n");
-    out.push_str("- Export with `io.export`: GLB bakes polygon faces to ear-clipped\n  triangles with soft normals from the mesh shade angle and edge overrides,\n  and adds hair ribbons as a second mesh with a double-sided PBR material;\n  an active paint layer adds `TEXCOORD_0`, `TANGENT` and embedded base\n  colour, metallic-roughness and normal PNGs. A painted occlusion channel\n  packs occlusion into the R channel of the metallic-roughness ORM image and\n  adds `occlusionTexture`; a painted emissive channel adds an embedded sRGB\n  map, `emissiveTexture` and `emissiveFactor: [1, 1, 1]`. OBJ adds hair\n  triangles with an MTL `Hair` material, and paint adds `vt` lines and\n  `map_Kd` / `norm` / `map_Pr` / `map_Pm` textures named after the OBJ file,\n  plus `map_Ke` and an emissive PNG when emissive is painted. Occlusion is\n  GLB-only because OBJ MTL has no standard occlusion map.\n  `io.export_impostor` bakes hair into the card atlas. A live Catmull-Clark\n  preview is baked into exports, card bakes and `simp check` without\n  changing the cage; paint export needs the cage, so set the preview level\n  to 0 before export (baking the preview clears paint). `io.export_impostor`\n  accepts `views` (`8x4`), `cell` (256), `coverage` (`hemi` or `full`) and\n  `shader` (`bevy` or alias `wesl`, or `wgsl`); the folder always gets\n  `albedo.png`, `normal_depth.png`, `impostor.json`, `impostor.wesl`,\n  `impostor.wgsl`, `bevy_impostor/` and `README.md`. The app's Export\n  dialog shows presets Quick card and Full card, the shader choice, a\n  turntable card and mesh preview drawn with the shipped shader, the worst\n  angle and the card limits.\n");
-    out.push_str("- Exports run a shared loss preflight first. Vector documents add\n  warnings for lost editable vector layers, lost vector shape editing and\n  lost resolution independence on GLB, OBJ and card exports; Vector UVs keeps\n  the editable vector paint. Card exports leave out the mesh geometry (one quad\n  with a baked atlas),\n  active paint detail and PBR maps (the card keeps the flat mesh colour and\n  hair), hair guides, rig, current pose and animation clips. Vector UVs\n  exports leave out mesh geometry, baked PBR maps including the normal map,\n  hair, rig and animation. OBJ leaves out a painted occlusion channel. GLB,\n  OBJ and card exports leave out the rig, current pose and animation clips\n  when present. Without `confirm_loss: true`, an export with lost items\n  fails, writes nothing, and lists every item; the failure report carries\n  the same JSON list. With `confirm_loss: true`, it writes once and returns\n  a receipt with `target`, `path`, `files`, `bake_resolution` (GLB/OBJ with\n  active paint), `confirmed_loss` and `lost`. Vector UVs receipts list\n  `uv.svg`, layer SVGs, `vector.json` and `preview.png` and omit\n  `bake_resolution`. The GUI shows the same list after the destination is\n  picked, with Cancel (default, Escape and backdrop cancel) and Export\n  anyway. Use `simp cmd --json <id> ...` for `{\"ok\", \"command\",\n  \"report\"}` output, and `simp run file.json --json` to include `reports`\n  for commands that set one.\n");
+    out.push_str("- Render a headless preview with `simp shot model.simp --view iso --out\n  shot.png`. Views are `iso` (default), `front`, `back`, `left`, `right`,\n  `top` and `bottom`. The PNG is 1280×800 and uses the same grid, lighting,\n  material colour, tessellation preview, paint and hair as the app viewport.\n  A saved non-rest pose is applied when its vertex count matches the preview\n  mesh, and hidden parts are skipped. Add `--time T` (0..=600 s) to evaluate\n  keyed bone paths from rest at T and sample hair, part visibility, surface\n  curve style and the camera at T. If the\n  file has camera keys, they set the camera at T instead of `--view`, so the\n  framing does not auto-zoom; without camera keys, `--view` frames the\n  visible posed mesh. `--time` needs at least one keyed bone path, hair key, camera key,\n  part visibility key or surface curve style key. Without `--time`, the saved\n  pose and `--view` framing stay unchanged and visible parts and surface curve\n  style are sampled at 0 s.\n  `--out` must not be the input `.simp` file. For a native animation, add\n  `--fps FPS --duration SECONDS` (1..=240 fps, greater than 0 and at most\n  600 s, no `--time`). `--out` may be a new or empty folder for a PNG frame\n  sequence (`frame_000000.png` and so on), a `.apng`/`.png` file for an\n  animated PNG, or an `.avi` file for an MJPEG AVI. Frames sample bones from\n  rest, hair keys and part visibility at each frame time; camera keys set\n  the camera at each time, and without camera keys the first frame's `--view`\n  framing is held so the clip does not auto-zoom. No temporary `.simp` files\n  or external ffmpeg are used; frames are streamed and staged atomically.\n  The file needs a keyed bone path, hair key, camera key, part visibility key or\n  surface curve style key. Hair keys also make a file valid for `--time` and\n  `--fps --duration`. Visible surface curves draw over stills and frames with\n  each curve's own colour and width (default red 4 px), or the sampled style\n  when style keys exist, following the posed mesh and hiding\n  samples behind mesh geometry.\n  `simp shot` opens no window, prints `wrote <path>\n  (1280x800)` for a still or `wrote <path> (<n> PNG/APNG/MJPEG AVI frames,\n  1280x800, ... fps, ... s)` for an animation, writes nothing on failure and\n  exits 1 for a missing or empty file, bad view, bad time, bad fps or\n  duration, unsupported output, same-path output or render error.\n");
+    out.push_str("- Export with `io.export`: GLB bakes polygon faces to ear-clipped\n  triangles with soft normals from the mesh shade angle and edge overrides,\n  and adds hair ribbons as a second mesh with a double-sided PBR material;\n  an active paint layer adds `TEXCOORD_0`, `TANGENT` and embedded base\n  colour, metallic-roughness and normal PNGs. A painted occlusion channel\n  packs occlusion into the R channel of the metallic-roughness ORM image and\n  adds `occlusionTexture`; a painted emissive channel adds an embedded sRGB\n  map, `emissiveTexture` and `emissiveFactor: [1, 1, 1]`. OBJ adds hair\n  triangles with an MTL `Hair` material, and paint adds `vt` lines and\n  `map_Kd` / `norm` / `map_Pr` / `map_Pm` textures named after the OBJ file,\n  plus `map_Ke` and an emissive PNG when emissive is painted. Occlusion is\n  GLB-only because OBJ MTL has no standard occlusion map.\n  `io.export_impostor` bakes hair into the card atlas. A live Catmull-Clark\n  preview is baked into exports, card bakes and `simp check` without\n  changing the cage; paint export needs the cage, so set the preview level\n  to 0 before export (baking the preview clears paint). `io.export_impostor`\n  accepts `views` (`8x4`), `cell` (256), `coverage` (`hemi` or `full`) and\n  `shader` (`bevy` or alias `wesl`, or `wgsl`); the folder always gets\n  `albedo.png`, `normal_depth.png`, `impostor.json`, `impostor.wesl`,\n  `impostor.wgsl`, `bevy_impostor/` and `README.md`. The app's Export\n  dialog shows presets Quick card and Full card, the shader choice, a\n  turntable card and mesh preview drawn with the shipped shader, the worst\n  angle and the card limits. For an unwrapped Vector document it also has a\n  Vector paint choice: Baked UVs (default) enables GLB, OBJ and card with\n  baked PNG maps and disables Export Vector UVs with a hint; Keep Poly Shapes\n  disables those baked export buttons with hints and enables Export Vector\n  UVs for editable SVG polygon shapes. Keep Poly Shapes is disabled with a hint outside unwrapped Vector\n  paint; the choice is remembered when the dialog is reopened.\n");
+    out.push_str("- Exports run a shared loss preflight first. Vector documents add\n  warnings for lost editable vector layers, lost vector shape editing and\n  lost resolution independence on GLB, OBJ and card exports; Vector UVs keeps\n  the editable vector paint. Card exports leave out the mesh geometry (one quad\n  with a baked atlas),\n  active paint detail and PBR maps (the card keeps the flat mesh colour and\n  hair), hair guides, rig, current pose and animation clips. Vector UVs\n  exports leave out mesh geometry, baked PBR maps including the normal map,\n  hair, rig and animation. OBJ leaves out a painted occlusion channel. GLB,\n  OBJ and card exports leave out the rig, current pose and animation clips\n  when present. Without `confirm_loss: true`, an export with lost items\n  fails, writes nothing, and lists every item; the failure report carries\n  the same JSON list. With `confirm_loss: true`, it writes once and returns\n  a receipt with `target`, `path`, `files`, `bake_resolution` (GLB/OBJ with\n  active paint), `confirmed_loss` and `lost`. Vector UVs receipts list\n  `uv.svg`, layer SVGs, `vector.json` and `preview.png` and omit\n  `bake_resolution`. The GUI shows the same list after the destination is\n  picked, with Cancel (default, Escape and backdrop cancel) and Export\n  anyway. In Keep Poly Shapes mode Export GLB, Export OBJ and Export card are\n  disabled with hints; Baked UVs restores them and disables Export Vector UVs\n  until Keep Poly Shapes is selected. Use `simp cmd --json <id> ...` for `{\"ok\", \"command\",\n  \"report\"}` output, and `simp run file.json --json` to include `reports`\n  for commands that set one.\n");
     out.push_str("- Load the saved `.simp` file again and inspect counts, hair guides\n  and settings, paint layers and `validate::check` topology in tests.\n");
     out.push_str("- Regenerate this manual and `TOOLS.json` with\n  `simp docs --out docs/ai`; the docs inventory tests fail if they drift.\n");
     out.push_str("- In the GUI, check the viewport and status line; Hair mode is tab 5\n  and shows hair and total triangle counts.\n\n");
@@ -2014,6 +2180,18 @@ mod tests {
                 for (index, item) in items.iter().enumerate() {
                     let mut item_spec = spec.clone();
                     item_spec["type"] = json!("vec3");
+                    check_schema_value(&item_spec, item, &format!("{path}[{index}]"));
+                }
+            }
+            "vec2[]" => {
+                let items = value
+                    .as_array()
+                    .unwrap_or_else(|| panic!("{path}: expected vec2[], got {value}"));
+                let min_items = spec["min_items"].as_u64().unwrap_or(0) as usize;
+                assert!(items.len() >= min_items, "{path}: needs {min_items} items");
+                for (index, item) in items.iter().enumerate() {
+                    let mut item_spec = spec.clone();
+                    item_spec["type"] = json!("vec2");
                     check_schema_value(&item_spec, item, &format!("{path}[{index}]"));
                 }
             }
@@ -2274,6 +2452,38 @@ mod tests {
         run_json(&mut zero, &cube).expect("cube");
         let error = run_json(&mut zero, &line(Some(false), [0.0, 0.0, 0.0])).unwrap_err();
         assert!(error.contains("plane_normal is zero"), "{error}");
+    }
+
+    #[test]
+    fn generator_paint_schema_accepts_bool_or_object_with_pattern_and_colour_details() {
+        let entry = command_entry("mesh.generate").expect("mesh.generate schema");
+        let paint = &entry["params"]["paint"];
+        assert_eq!(paint["type"], "bool or object");
+        let properties = paint["properties"].as_object().expect("paint properties");
+        assert_eq!(properties["mode"]["enum"], json!(["pixel", "vector"]));
+        let names: Vec<&str> = simp_core::generate::GeneratorPattern::ALL
+            .iter()
+            .map(|pattern| pattern.name())
+            .collect();
+        assert_eq!(properties["pattern"]["enum"], json!(names));
+        assert!(
+            properties["pattern"]["description"]
+                .as_str()
+                .is_some_and(|text| text.contains("aliases")),
+            "pattern description lists accepted aliases"
+        );
+        let colors = &properties["colors"];
+        assert_eq!(colors["type"], "object");
+        assert!(
+            colors["description"]
+                .as_str()
+                .is_some_and(|text| text.contains("leaves, trunk and fruit")),
+            "colors description names example colour keys"
+        );
+        assert_eq!(
+            colors["additionalProperties"]["pattern"],
+            "^#[0-9a-fA-F]{6}$"
+        );
     }
 
     #[test]

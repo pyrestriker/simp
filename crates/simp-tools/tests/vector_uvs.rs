@@ -982,6 +982,49 @@ fn generator_paint_applies_pixel_and_vector_recipes() {
 }
 
 #[test]
+fn generator_paint_new_patterns_work_in_pixel_and_vector_modes() {
+    for (kind, pattern) in [
+        ("platform", "checker"),
+        ("fish", "scales"),
+        ("fish", "waves"),
+        ("carpet", "chevrons"),
+    ] {
+        let defaults = paint_spec(kind).default_colors();
+        for mode in ["pixel", "vector"] {
+            let mut doc = Document::default();
+            call(
+                &mut doc,
+                "mesh.generate",
+                json!({
+                    "kind": kind,
+                    "seed": 5,
+                    "paint": {"mode": mode, "pattern": pattern}
+                }),
+            );
+            let expected = if mode == "pixel" {
+                PaintMode::Pixel
+            } else {
+                PaintMode::Vector
+            };
+            assert_eq!(doc.paint.mode(), expected, "{kind} {pattern} {mode}");
+            assert!(doc.paint.is_active(), "{kind} {pattern} {mode}");
+            assert!(
+                doc.paint.validate(&doc.mesh).is_ok(),
+                "{kind} {pattern} {mode}"
+            );
+            assert!(
+                composite_has(&doc, defaults[0]),
+                "{kind} {pattern} {mode}: primary colour is missing"
+            );
+            assert!(
+                doc.paint.vector_shape_count() > doc.mesh.triangle_count() || mode == "pixel",
+                "{kind} {pattern} {mode}: pattern added no Vector shapes"
+            );
+        }
+    }
+}
+
+#[test]
 fn generator_paint_appends_to_existing_paint_and_preserves_old_faces() {
     let mut doc = Document::default();
     call(&mut doc, "mesh.add_primitive", json!({"primitive": "cube"}));
@@ -1253,7 +1296,7 @@ fn generator_paint_rejects_bad_options_before_generating() {
             "#rrggbb",
         ),
         (
-            json!({"kind": "plant", "paint": {"mode": "pixel", "pattern": "waves"}}),
+            json!({"kind": "plant", "paint": {"mode": "pixel", "pattern": "plaid"}}),
             "unknown paint pattern",
         ),
         (

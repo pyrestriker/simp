@@ -4,6 +4,7 @@
 //! the mesh, so the result always has valid links. An op returns the selection
 //! it leaves behind.
 
+mod auto_mesh;
 mod bevel;
 mod draw;
 mod extrude;
@@ -15,8 +16,13 @@ mod remove;
 mod slice;
 mod split;
 
+pub use auto_mesh::{
+    AUTO_MESH_BRIDGE_DISTANCE_DEFAULT, AUTO_MESH_BRIDGE_DISTANCE_MAX,
+    AUTO_MESH_BRIDGE_DISTANCE_MIN, AUTO_MESH_SMOOTH_ITERATIONS_DEFAULT,
+    AUTO_MESH_SMOOTH_ITERATIONS_MAX, AutoMeshOptions, AutoMeshPoly, AutoMeshReport, auto_mesh,
+};
 pub use bevel::{BEVEL_PROFILE_DEFAULT, BEVEL_PROFILE_MAX, BEVEL_PROFILE_MIN, bevel};
-pub use draw::{Draw, Shape, draw};
+pub use draw::{Draw, Shape, bake_curves, draw};
 pub use extrude::extrude;
 pub use inset::inset;
 pub use loopcut::loop_cut;

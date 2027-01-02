@@ -10,6 +10,7 @@ pub mod camera;
 pub mod card;
 pub mod check;
 pub mod cloth;
+pub mod curve;
 pub mod export_loss;
 pub mod hair;
 pub mod history;
@@ -33,6 +34,11 @@ pub use camera::{
 pub use card::{CardBake, CardSettings, Coverage};
 pub use check::CheckReport;
 pub use cloth::{ClothOptions, ClothReport};
+pub use curve::{
+    DEFAULT_SURFACE_CURVE_COLOR, DEFAULT_SURFACE_CURVE_WIDTH, FaceFrame, MAX_SURFACE_CURVE_TIME,
+    MAX_SURFACE_CURVE_WIDTH, SURFACE_CURVE_KEY_TIME_EPSILON, SURFACE_CURVE_SEGMENTS, SurfaceCurve,
+    SurfaceCurveKey, SurfaceCurveStyle, SurfaceCurveTrack, SurfaceCurves, validate_curve,
+};
 pub use hair::{
     Falloff, Guide, Hair, HairKeyError, HairKeyframe, HairModel, HairSettings, HairTrack,
     StrokeDab, StrokeOptions, StrokeTool,

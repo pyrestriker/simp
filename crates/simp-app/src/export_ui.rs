@@ -23,6 +23,15 @@ use crate::{App, PickerPurpose, hover_hint};
 const PREVIEW_SIZE: u32 = 192;
 const PREVIEW_ELEVATION_DEG: f32 = 20.0;
 const ERROR_COLOR: Color32 = Color32::from_rgb(235, 100, 100);
+const DIALOG_MAX_WIDTH: f32 = 580.0;
+const DIALOG_MARGIN: f32 = 32.0;
+const WIDE_ROW_MIN_WIDTH: f32 = 555.0;
+const TWO_COLUMN_MIN_WIDTH: f32 = 276.0;
+const PREVIEW_MIN_COLUMN: f32 = 132.0;
+const PREVIEW_MIN_SIZE: f32 = 80.0;
+const PREVIEW_GAP: f32 = 12.0;
+const COMPACT_HEIGHT_LIMIT: f32 = 560.0;
+const COMPACT_FIXED_HEIGHT: f32 = 372.0;
 
 #[derive(Default)]
 struct PreviewCache {
@@ -47,6 +56,16 @@ pub(crate) struct ExportWarning {
     focus_set: bool,
 }
 
+/// How a Vector document writes its paint on export.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum VectorExportMode {
+    /// Bake vector paint into fixed PNG texture maps for GLB, OBJ and card.
+    #[default]
+    BakedUvs,
+    /// Keep editable vector polygon shapes in the Vector UVs SVG folder.
+    KeepPolyShapes,
+}
+
 /// State of the Export dialog.
 pub(crate) struct ExportDialog {
     pub open: bool,
@@ -54,6 +73,7 @@ pub(crate) struct ExportDialog {
     pub shader: String,
     pub turntable: bool,
     pub angle: f32,
+    pub vector_export: VectorExportMode,
     pub warning: Option<ExportWarning>,
     preview: PreviewCache,
 }
@@ -66,6 +86,7 @@ impl Default for ExportDialog {
             shader: "bevy".to_string(),
             turntable: true,
             angle: 35.0,
+            vector_export: VectorExportMode::BakedUvs,
             warning: None,
             preview: PreviewCache::default(),
         }
@@ -83,6 +104,10 @@ impl App {
     pub(crate) fn open_export_dialog(&mut self) {
         if self.bevel_preview.is_some() {
             self.status = "apply or cancel the bevel preview before exporting".to_string();
+            return;
+        }
+        if self.auto_mesh.is_some() {
+            self.status = "apply or cancel the auto-mesh preview before exporting".to_string();
             return;
         }
         self.cancel_pointer_edit();
@@ -106,6 +131,9 @@ impl App {
     ) -> Result<(), String> {
         if self.bevel_preview.is_some() {
             return Err("apply or cancel the bevel preview before exporting".into());
+        }
+        if self.auto_mesh.is_some() {
+            return Err("apply or cancel the auto-mesh preview before exporting".into());
         }
         let report = simp_tools::export_loss_report(&self.doc, target)?;
         if report.confirm_required() {
@@ -146,6 +174,9 @@ impl App {
         if self.bevel_preview.is_some() {
             return Err("apply or cancel the bevel preview before exporting".into());
         }
+        if self.auto_mesh.is_some() {
+            return Err("apply or cancel the auto-mesh preview before exporting".into());
+        }
         let receipt = simp_tools::run_with_report(
             &mut self.doc,
             "io.export_vector_uvs",
@@ -178,6 +209,9 @@ impl App {
         if self.bevel_preview.is_some() {
             return Err("apply or cancel the bevel preview before exporting".into());
         }
+        if self.auto_mesh.is_some() {
+            return Err("apply or cancel the auto-mesh preview before exporting".into());
+        }
         let receipt = simp_tools::run_with_report(
             &mut self.doc,
             "io.export",
@@ -205,6 +239,9 @@ impl App {
     pub(crate) fn export_card_to(&mut self, dir: &Path, confirm_loss: bool) -> Result<(), String> {
         if self.bevel_preview.is_some() {
             return Err("apply or cancel the bevel preview before exporting".into());
+        }
+        if self.auto_mesh.is_some() {
+            return Err("apply or cancel the auto-mesh preview before exporting".into());
         }
         let settings = self.export.settings;
         let params = json!({
@@ -264,15 +301,94 @@ impl App {
         let mut export_glb = false;
         let mut export_obj = false;
         let mut export_vector_uvs = false;
+        let mut pick_vector_export: Option<VectorExportMode> = None;
         let mut cancel = false;
+        let vector_enabled = self.doc.paint.is_unwrapped_vector();
+        let vector_export = if vector_enabled {
+            self.export.vector_export
+        } else {
+            VectorExportMode::BakedUvs
+        };
+        let keep_poly_shapes = vector_export == VectorExportMode::KeepPolyShapes;
         let preview_error = self.export.preview.preview_error.clone();
         let card_texture = self.export.preview.card_texture.clone();
         let mesh_texture = self.export.preview.mesh_texture.clone();
         let check = self.export.preview.check.clone();
+        let content_rect = ctx.content_rect();
+        let max_width = (content_rect.width() - DIALOG_MARGIN).clamp(240.0, DIALOG_MAX_WIDTH);
+        let max_height = (content_rect.height() - DIALOG_MARGIN).max(120.0);
         let modal = egui::Modal::new(egui::Id::unique("export dialog")).show(ctx, |ui| {
-            ui.set_width(580.0);
+            ui.set_width(max_width);
+            ui.set_max_height(max_height);
+            egui::ScrollArea::vertical()
+                .max_height(max_height)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+            let content_width = ui.available_width();
+            ui.set_width(content_width);
+            let wide_row = content_width >= WIDE_ROW_MIN_WIDTH;
+            let preview_size = if wide_row {
+                PREVIEW_SIZE as f32
+            } else if content_width >= TWO_COLUMN_MIN_WIDTH {
+                ((content_width - PREVIEW_GAP) / 2.0)
+                    .floor()
+                    .clamp(PREVIEW_MIN_SIZE, PREVIEW_SIZE as f32)
+            } else {
+                content_width.clamp(PREVIEW_MIN_SIZE, PREVIEW_SIZE as f32)
+            };
+            // Short windows shrink the previews instead of pushing the
+            // action row off screen; the scroll area is the final fallback.
+            let height_limited = if max_height < COMPACT_HEIGHT_LIMIT {
+                (max_height - COMPACT_FIXED_HEIGHT).clamp(PREVIEW_MIN_SIZE, PREVIEW_SIZE as f32)
+            } else {
+                PREVIEW_SIZE as f32
+            };
+            let preview_size = preview_size.min(height_limited);
             ui.heading("Export");
             ui.label("Export the model as GLB or OBJ, or as an imposter card: one quad with 2 triangles and a shader that draws the model from the baked atlas. The preview draws the card with the shipped shader, not a flat image.");
+            ui.separator();
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Vector paint");
+                let response = hover_hint(
+                    ui.add(
+                        egui::Button::new("Baked UVs")
+                            .selected(vector_export == VectorExportMode::BakedUvs),
+                    ),
+                    "Baked UVs: bake vector paint into fixed PNG texture maps for GLB, OBJ and card exports.",
+                );
+                push_export_hit(self, ui, "Baked UVs", &response);
+                if response.clicked() {
+                    pick_vector_export = Some(VectorExportMode::BakedUvs);
+                }
+                let keep_hint = if vector_enabled {
+                    "Keep Poly Shapes: preserve editable vector paint as SVG polygon shapes in the Vector UVs folder instead of baking PNG maps."
+                } else {
+                    "Keep Poly Shapes needs an unwrapped Vector document"
+                };
+                let response = hover_hint(
+                    ui.add_enabled(
+                        vector_enabled,
+                        egui::Button::new("Keep Poly Shapes")
+                            .selected(vector_export == VectorExportMode::KeepPolyShapes),
+                    ),
+                    keep_hint,
+                );
+                push_export_hit(self, ui, "Keep Poly Shapes", &response);
+                if response.clicked() {
+                    pick_vector_export = Some(VectorExportMode::KeepPolyShapes);
+                }
+            });
+            if vector_enabled {
+                let note = match vector_export {
+                    VectorExportMode::BakedUvs => {
+                        "Baked UVs writes fixed-resolution PNG texture maps for GLB, OBJ and card exports."
+                    }
+                    VectorExportMode::KeepPolyShapes => {
+                        "Keep Poly Shapes writes a Vector UVs folder: uv.svg, layer SVGs, vector.json and preview.png. No PNG texture maps are baked."
+                    }
+                };
+                ui.add(egui::Label::new(egui::RichText::new(note).small()).wrap());
+            }
             ui.separator();
             ui.horizontal(|ui| {
                 ui.label("Card preset");
@@ -345,66 +461,23 @@ impl App {
                 push_export_hit(self, ui, "Card angle", &response);
             });
             ui.separator();
-            ui.horizontal_top(|ui| {
-                preview_column(ui, "Card (shipped shader)", &card_texture, "card preview");
-                ui.add_space(12.0);
-                preview_column(ui, "Mesh reference", &mesh_texture, "mesh preview");
-                ui.add_space(12.0);
-                ui.vertical(|ui| {
-                    ui.label(egui::RichText::new("Worst angle").strong());
-                    match &check {
-                        Some(Ok(report)) => {
-                            if report.ok {
-                                ui.colored_label(Color32::from_rgb(120, 200, 130), "Card check ok");
-                            } else {
-                                ui.colored_label(ERROR_COLOR, "Card check failed");
-                            }
-                            if let Some(angle) = report.angles.get(report.worst_angle) {
-                                ui.label(format!(
-                                    "Angle {}: azimuth {:.1}°, elevation {:.1}°",
-                                    report.worst_angle, angle.azimuth_deg, angle.elevation_deg
-                                ));
-                            }
-                            ui.label(format!(
-                                "Mean diff {:.2}/255 (limit {:.0})",
-                                report.worst_mean, report.mean_limit
-                            ));
-                            ui.label(format!(
-                                "{:.2}% differ by more than {} (limit {:.1}%)",
-                                report.worst_high_fraction * 100.0,
-                                report.high_diff_threshold,
-                                report.high_fraction_limit * 100.0
-                            ));
-                            for problem in report.problems.iter().take(4) {
-                                ui.add(
-                                    egui::Label::new(egui::RichText::new(problem).small())
-                                        .wrap(),
-                                );
-                            }
-                        }
-                        Some(Err(error)) => {
-                            ui.colored_label(ERROR_COLOR, "Card check failed");
-                            ui.add(egui::Label::new(egui::RichText::new(error).small()).wrap());
-                        }
-                        None => {
-                            if preview_error.is_some() {
-                                ui.add(
-                                    egui::Label::new(
-                                        egui::RichText::new("No card to check.").small(),
-                                    )
-                                    .wrap(),
-                                );
-                            } else {
-                                ui.label("Checking the card…");
-                            }
-                        }
-                    }
-                    if let Some(error) = &preview_error {
-                        ui.add_space(4.0);
-                        ui.colored_label(ERROR_COLOR, error);
-                    }
+            if wide_row {
+                ui.horizontal_top(|ui| {
+                    preview_columns(ui, &card_texture, &mesh_texture, preview_size);
+                    ui.add_space(PREVIEW_GAP);
+                    worst_angle_column(ui, &check, preview_error.as_deref());
                 });
-            });
+            } else {
+                if content_width >= TWO_COLUMN_MIN_WIDTH {
+                    ui.horizontal_top(|ui| {
+                        preview_columns(ui, &card_texture, &mesh_texture, preview_size);
+                    });
+                } else {
+                    preview_columns(ui, &card_texture, &mesh_texture, preview_size);
+                }
+                ui.add_space(8.0);
+                worst_angle_column(ui, &check, preview_error.as_deref());
+            }
             ui.separator();
             ui.add(
                 egui::Label::new(
@@ -425,38 +498,57 @@ impl App {
                 if response.clicked() {
                     check_now = true;
                 }
+                let glb_hint = if keep_poly_shapes {
+                    "GLB needs baked UVs. Select Baked UVs, or export Vector UVs to keep poly shapes."
+                } else {
+                    "Export the model, hair and paint to a .glb file."
+                };
                 let response = hover_hint(
-                    ui.button("Export GLB…"),
-                    "Export the model, hair and paint to a .glb file.",
+                    ui.add_enabled(!keep_poly_shapes, egui::Button::new("Export GLB…")),
+                    glb_hint,
                 );
                 push_export_hit(self, ui, "Export GLB", &response);
                 if response.clicked() {
                     export_glb = true;
                 }
+                let obj_hint = if keep_poly_shapes {
+                    "OBJ needs baked UVs. Select Baked UVs, or export Vector UVs to keep poly shapes."
+                } else {
+                    "Export the model and hair to an .obj file with an .mtl file."
+                };
                 let response = hover_hint(
-                    ui.button("Export OBJ…"),
-                    "Export the model and hair to an .obj file with an .mtl file.",
+                    ui.add_enabled(!keep_poly_shapes, egui::Button::new("Export OBJ…")),
+                    obj_hint,
                 );
                 push_export_hit(self, ui, "Export OBJ", &response);
                 if response.clicked() {
                     export_obj = true;
                 }
+                let card_hint = if keep_poly_shapes {
+                    "The imposter card keeps only the flat mesh colour and hair, so it cannot keep poly shapes. Select Baked UVs to export a card."
+                } else {
+                    "Choose a folder for the card atlas, descriptor, both shaders and the Bevy example crate."
+                };
                 let response = hover_hint(
-                    ui.button("Export card…"),
-                    "Choose a folder for the card atlas, descriptor, both shaders and the Bevy example crate.",
+                    ui.add_enabled(!keep_poly_shapes, egui::Button::new("Export card…")),
+                    card_hint,
                 );
                 push_export_hit(self, ui, "Export card", &response);
                 if response.clicked() {
                     export_clicked = true;
                 }
-                let vector_enabled = self.doc.paint.is_unwrapped_vector();
-                let vector_hint = if vector_enabled {
-                    "Choose a folder for uv.svg, one SVG per non-empty layer, vector.json and preview.png."
-                } else {
+                let vector_hint = if !vector_enabled {
                     "Vector UVs export needs an unwrapped Vector document"
+                } else if keep_poly_shapes {
+                    "Keep Poly Shapes. Choose a folder for uv.svg, one SVG per non-empty layer, vector.json and preview.png."
+                } else {
+                    "Baked UVs is selected. Select Keep Poly Shapes to export editable SVG polygon shapes."
                 };
                 let response = hover_hint(
-                    ui.add_enabled(vector_enabled, egui::Button::new("Export Vector UVs…")),
+                    ui.add_enabled(
+                        vector_enabled && keep_poly_shapes,
+                        egui::Button::new("Export Vector UVs…"),
+                    ),
                     vector_hint,
                 );
                 push_export_hit(self, ui, "Export Vector UVs", &response);
@@ -469,6 +561,7 @@ impl App {
                     cancel = true;
                 }
             });
+                });
         });
         if pick_quick {
             self.export.settings = CardSettings::quick();
@@ -478,6 +571,9 @@ impl App {
         }
         if let Some(shader) = pick_shader {
             self.export.shader = shader.to_string();
+        }
+        if let Some(mode) = pick_vector_export {
+            self.export.vector_export = mode;
         }
         if check_now {
             self.export.preview.check_key = None;
@@ -609,18 +705,34 @@ fn push_export_hit(app: &mut App, ui: &egui::Ui, name: &'static str, response: &
     app.hits.push((name, response.rect));
 }
 
+fn preview_columns(
+    ui: &mut egui::Ui,
+    card_texture: &Option<egui::TextureHandle>,
+    mesh_texture: &Option<egui::TextureHandle>,
+    size: f32,
+) {
+    preview_column(
+        ui,
+        "Card (shipped shader)",
+        card_texture,
+        "card preview",
+        size,
+    );
+    ui.add_space(PREVIEW_GAP);
+    preview_column(ui, "Mesh reference", mesh_texture, "mesh preview", size);
+}
+
 fn preview_column(
     ui: &mut egui::Ui,
     title: &str,
     texture: &Option<egui::TextureHandle>,
     label: &'static str,
+    size: f32,
 ) {
     ui.vertical(|ui| {
-        ui.label(egui::RichText::new(title).strong());
-        let (rect, response) = ui.allocate_exact_size(
-            egui::vec2(PREVIEW_SIZE as f32, PREVIEW_SIZE as f32),
-            egui::Sense::hover(),
-        );
+        ui.set_width(size.max(PREVIEW_MIN_COLUMN));
+        ui.add(egui::Label::new(egui::RichText::new(title).strong()).wrap());
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
         let response = hover_hint(response, label);
         let _ = response;
         let visuals = ui.visuals().clone();
@@ -647,6 +759,70 @@ fn preview_column(
                 egui::FontId::proportional(12.0),
                 visuals.weak_text_color(),
             );
+        }
+    });
+}
+
+fn worst_angle_column(
+    ui: &mut egui::Ui,
+    check: &Option<Result<simp_tools::CardCheckReport, String>>,
+    preview_error: Option<&str>,
+) {
+    ui.vertical(|ui| {
+        ui.label(egui::RichText::new("Worst angle").strong());
+        match check {
+            Some(Ok(report)) => {
+                if report.ok {
+                    ui.colored_label(Color32::from_rgb(120, 200, 130), "Card check ok");
+                } else {
+                    ui.colored_label(ERROR_COLOR, "Card check failed");
+                }
+                if let Some(angle) = report.angles.get(report.worst_angle) {
+                    ui.add(
+                        egui::Label::new(format!(
+                            "Angle {}: azimuth {:.1}°, elevation {:.1}°",
+                            report.worst_angle, angle.azimuth_deg, angle.elevation_deg
+                        ))
+                        .wrap(),
+                    );
+                }
+                ui.add(
+                    egui::Label::new(format!(
+                        "Mean diff {:.2}/255 (limit {:.0})",
+                        report.worst_mean, report.mean_limit
+                    ))
+                    .wrap(),
+                );
+                ui.add(
+                    egui::Label::new(format!(
+                        "{:.2}% differ by more than {} (limit {:.1}%)",
+                        report.worst_high_fraction * 100.0,
+                        report.high_diff_threshold,
+                        report.high_fraction_limit * 100.0
+                    ))
+                    .wrap(),
+                );
+                for problem in report.problems.iter().take(4) {
+                    ui.add(egui::Label::new(egui::RichText::new(problem).small()).wrap());
+                }
+            }
+            Some(Err(error)) => {
+                ui.colored_label(ERROR_COLOR, "Card check failed");
+                ui.add(egui::Label::new(egui::RichText::new(error).small()).wrap());
+            }
+            None => {
+                if preview_error.is_some() {
+                    ui.add(
+                        egui::Label::new(egui::RichText::new("No card to check.").small()).wrap(),
+                    );
+                } else {
+                    ui.label("Checking the card…");
+                }
+            }
+        }
+        if let Some(error) = preview_error {
+            ui.add_space(4.0);
+            ui.add(egui::Label::new(egui::RichText::new(error).color(ERROR_COLOR)).wrap());
         }
     });
 }
@@ -773,6 +949,7 @@ mod tests {
         assert_eq!(dialog.settings.elevation_views, 4);
         assert_eq!(dialog.settings.cell, 256);
         assert_eq!(dialog.shader, "bevy");
+        assert_eq!(dialog.vector_export, VectorExportMode::BakedUvs);
         assert!(dialog.turntable);
         assert!(dialog.angle >= 0.0 && dialog.angle <= 360.0);
     }

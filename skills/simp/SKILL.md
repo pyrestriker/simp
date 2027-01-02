@@ -7,7 +7,7 @@ description: SIMP low-poly modelling skill for any AI model. Build deterministic
 
 Low-poly is a discipline, not a decimate button: **silhouette first, real scale,
 every triangle earns its place, numbers before opinions.** SIMP is one command
-registry (83 commands) shared by the desktop app, CLI, scripts and MCP.
+registry (92 commands) shared by the desktop app, CLI, scripts and MCP.
 This skill adapts the Blender LPM workflow to SIMP and general AI models.
 
 Read these first (paths relative to this skill folder; they are bundled copies
@@ -40,7 +40,7 @@ installed command registry.
   `simp-mcp` starts the same newline-delimited JSON-RPC 2.0 stdio server; the
   plugin launches `simp mcp`. Same commands and checks as the CLI.
 - **Desktop app:** same command registry through panels; Generator has a
-  Low/High poly count choice and the Export dialog exports GLB, OBJ or card.
+  Low/High poly count choice and the Export dialog exports GLB, OBJ or card, with a Vector paint choice between Baked UVs and Keep Poly Shapes (Vector UVs SVG folder).
 
 ## Procedure
 
@@ -138,13 +138,60 @@ installed command registry.
    After appending primitives, select one part's faces with `by: "index"`, not
    `by: "normal"`, so other parts with the same facing stay still.
    `mesh.draw` takes world points on one plane for `rect` (two opposite
-   corners), `circle` (centre + rim point) and `arc` (centre + start + end):
+   corners), `circle` (centre + rim point), `arc` (centre + start + end) and
+   `bezier` (exactly four points: start, two handles and end):
    `plane_origin`/`plane_normal` define the plane; `line`/`polyline` take a
    path across faces (a two-point `line` needs `close: false`, and
-   `plane_normal` must be non-zero); `segments` sets circle sides or arc
-   steps; `close` joins line/polyline ends. A closed shape leaves the new
-   faces inside it selected; an open line/arc leaves the new cut faces
-   selected. `mesh.extrude` pulls selected faces along their area-weighted
+   `plane_normal` must be non-zero); `segments` sets circle sides, arc steps
+   or Bezier steps (3–64, default 8; a Bezier curve becomes that many straight
+   mesh edges, so there are no live handles); `close` joins line/polyline ends
+   and adds one straight closing edge to a Bezier region. A closed shape leaves
+   the new faces inside it selected; an open line/arc/Bezier leaves the new cut
+   faces
+   selected. `surface.curve.add` stores a cubic Bezier curve on one face as
+   `face` plus four face-local `[u, v]` control points (start, two handles,
+   end) without changing mesh topology; each curve carries its own `color`
+   (`#rrggbb`, default `#ff3746`) and `width` (0..=1024 px, default 4 px).
+   `surface.curve.add` accepts optional `color` and `width`,
+   `surface.curve.set_style` changes one curve by `id`, and
+   `surface.curve.remove` removes one by `id`. `surface.curve.set_key` keys
+   one document-wide style for every curve at a time: optional `visible`,
+   `opacity` 0..=1, `color` `#rrggbb` and `width` 0..=1024 px;
+   `surface.curve.remove_key` removes the nearest key within 0.05 s,
+   `surface.curve.move_key` retimes that nearest key to a new time (replacing
+   a key already at the target time), and `surface.curve.clear_keys` clears
+   them. With no style keys, each curve
+   draws in its own colour and width; style keys override colour and width
+   for every curve. Opacity, colour and width interpolate between keys while
+   visibility holds stepwise; keys save in `surface_curve_animation`, and
+   Animate mode and `simp shot` sample them per time. `surface.curve.bake` splits every face along its surface curves into
+   sampled straight mesh edges, clears the curves and their style keys, and leaves the faces made
+   by the last split selected; open curves that end inside their face get one
+   straight edge from each end to the nearest border point, and undo restores
+   the old mesh and the curves. The face-local origin is the face centroid,
+   `u` runs along the face's first edge and `v` is the face normal cross `u`;
+   the sampled curve
+   must stay inside that face. Curves save in the optional `surface_curves`
+   field and keep their ids. While any surface curve exists,
+   `mesh.push_pull` and `mesh.bevel` fail and ask to bake the curves first,
+   and run again after baking; other in-place edits that change face or
+   vertex counts or invalidate a curve also refuse, while
+   `mesh.append_primitive` and `mesh.generate` append new faces and keep
+   existing curves. In the app, Draw > Bezier stores a surface curve on the
+   clicked face (no split), Select picks a front-facing curve and Delete
+   removes it, and the Model shelf shows a Bake curves button while curves
+   exist. Picking a curve also shows width and colour controls in the Model
+   shelf for that curve's own style (`surface.curve.set_style`, one undo step
+   per width drag or colour picker session), and the picked curve previews
+   its own colour and width with white endpoint handles in Model mode. In
+   Animate mode, with no style keys, the viewport previews each
+   curve's own colour and width; the shelf has curve visible, opacity, colour
+   and width fields plus Set Curve Key, Remove Curve Key and Clear Curve Keys
+   for the shared style track; editing a field previews the document-wide
+   style and pauses playback. Surface curve style keys draw as violet dots on
+   the bottom row of the Animate timeline (hidden keys draw as hollow rings);
+   click a dot to jump to its key time and drag it to retime with snapping.
+   `mesh.extrude` pulls selected faces along their area-weighted
    region normal: positive out, negative in, non-zero distance (zero leaves
    zero-area side faces); the moved top faces stay selected. Bevel and loop
    cut need edge selection: after a face extrusion, run `select.all` with
@@ -175,8 +222,9 @@ installed command registry.
    does not prove a closed shell, so read `boundary_edges` and
    `non_manifold_edges` and require 0 for closed static meshes. `simp check`
    also does not test self-intersection, interpenetration or clearance
-   between parts: check those in the builder when parts are thin or layered
-   (see "Advanced patterns" below). Paint needs `paint_uv_problems` 0;
+   between parts, or between posed limbs, held objects and other geometry:
+   check those in the builder when parts are thin, layered or posed (see
+   "Advanced patterns" below). Paint needs `paint_uv_problems` 0;
    rigs need 0 unweighted verts, 0 bad weight sums, 0 rig problems. Quote exact
    JSON values. `simp check --json` also gives `bounds_min`, `bounds_max` and
    `dimensions` (`[x, y, z]` metres, mesh only; `null` if the mesh is empty),
@@ -184,9 +232,13 @@ installed command registry.
    `mesh.merge_by_distance` closes open seams (e.g.
    0.001 m); if a weld would make an edge belong to >2 faces it is refused, so
    `select.faces` by `index` + `mesh.delete` the duplicate sheet first.
-   Other mesh ops: extrude, inset, bevel, loop cut, draw, split face, push/pull,
-   cut, slice, mirror, merge by distance, transform; shade with `smooth.shade`,
-   `smooth.edge`, `smooth.taubin`.
+   Other mesh ops: extrude, inset, auto-mesh, bevel, loop cut, draw, split face,
+   push/pull, cut, slice, mirror, merge by distance, transform; shade with
+   `smooth.shade`, `smooth.edge`, `smooth.taubin`. `mesh.auto_mesh` merges the
+   selected pieces into one shape across gaps up to `bridge_distance` metres
+   (default 0.25) with optional Taubin joint smoothing and a `quads` or `tris`
+   poly preference; in the app, select two or more objects and right-click the
+   selection to open its live preview dialog.
 6. **Look at it.** `simp shot model.simp --view iso --out /tmp/preview.png`
    writes 1280×800; read the PNG. Check silhouette, real proportions, readable
    parts, missing or black faces from at least two views (`iso`, `front`,
@@ -245,7 +297,19 @@ installed command registry.
    `camera.remove_key`, `camera.clear`. `simp shot file.simp --time T --view
    iso --out frame.png` poses bones and samples hair keys, part visibility
    and camera keys at T; camera keys replace `--view` framing so frames do
-   not auto-zoom. Render a clip natively
+   not auto-zoom. **Keep limbs and held objects out of other geometry.**
+   Unless the brief specifies that contact or penetration, keep arms, hands,
+   legs, feet, hair and held objects (weapons, tools, props) from entering
+   the space of other geometry in every pose and clip frame. An intended
+   grip, foot contact or seat may touch or sink slightly and stay hidden
+   inside the contact; every other surface stays outside with a visible
+   gap. A held object moves with the hand bone (or its own prop bone
+   parented to the hand), so an arm key carries the whole prop. Test the
+   posed frames in the builder and render some with `simp shot ... --time T`
+   (see "Check hidden geometry, then compare versions" below); `simp check`
+   does not test poses or clips. When a frame clips, lower or turn the arm,
+   rotate the prop outward on its bone, or shorten the motion. Render a clip
+   natively
    with `simp shot file.simp --fps 24 --duration 2 --out clip.apng` (lossless
    APNG), `--out clip.avi` (MJPEG AVI) or a new/empty folder path for PNG
    frames (`frame_000000.png` ...); no temporary `.simp` frames or ffmpeg
@@ -276,6 +340,13 @@ installed command registry.
      and `<stem>_emissive.png` for painted emissive; OBJ has no occlusion map.
      Rigid/skinned GLB skin/clip export is not built yet; keep rigged work as
      `.simp`.
+   - **Vector paint choice:** The Export dialog offers Baked UVs (default:
+     GLB, OBJ and card with fixed PNG texture maps) and Keep Poly Shapes
+     (Vector UVs folder with editable SVG polygon shapes and `vector.json`).
+     Keep Poly Shapes needs unwrapped Vector paint, disables Export GLB/OBJ/card
+     with hints, and enables Export Vector UVs; Baked UVs restores the three
+     model buttons and disables Export Vector UVs. Scripts choose `io.export`
+     for Baked UVs or `io.export_vector_uvs` for Keep Poly Shapes.
    - **Loss warning:** GLB, OBJ and card exports run a shared preflight first.
      Card exports lose mesh geometry, active paint detail (they keep the flat
      mesh colour and hair), hair guides, rig, pose and animation. OBJ loses a
@@ -418,6 +489,43 @@ registry alone cannot reach the result.
   rocket-snail v2; 857 after the body became one chart rectangle) and stay
   under 4,096.
 
+### Painted faces that change expression
+
+When a creature has one painted face on a body mesh, do not add separate eye,
+brow or expression parts or paint-layer swaps to show happy and angry moods.
+Deform the host surface with a few non-geometry face-control bones instead:
+
+- Paint the neutral face once as Vector shapes on the host mesh front faces:
+  eye sockets, sclera, pupils, glints, brows. Keep the UVs fixed so the paint
+  moves with the surface when the body deforms.
+- Add one leaf bone per painted feature under the body bone, with its head at
+  the feature centre on the surface (Blurbie: `face_eye_l/r` and
+  `face_brow_l/r`, 4 bones, no geometry, parent `body`).
+- Weight only the host mesh to these bones. Use a compact radial falloff per
+  feature: full weight inside an inner radius, smoothstep to 0 at an outer
+  radius, remainder on the body bone. Blend at most 4 influences, normalize,
+  and keep the outer radius clear of host seams (Blurbie eye falloff
+  0.060..0.250 m, brow 0.020..0.110 m; horn-socket seam counts unchanged).
+- Raise the host surface resolution until a squashed feature curves smoothly
+  (Blurbie body 64 × 32 cells, 2050 verts, up from 44 × 24). Weight only the
+  host mesh, never a separate overlay or detached attachment.
+- Key the feature bones in the clips: rest is neutral; scale Y around the eye
+  head squashes the painted eye into a slit (Blurbie happy 0.32, angry 0.52),
+  slight X widen and Y shift curve the happy eye up, and brow Y shift lifts it
+  while opposite Z rotations (Blurbie ±24 degrees) tilt the angry brows inward.
+  The same rig keys drive `simp shot --time`, clip frames and runtime players.
+- A painted warp cannot redraw the face (for example, open round eyes into
+  dark closed arcs): it can squash, stretch, curve and tilt one drawing, and
+  pupils and glints compress with the eye. Design the neutral paint so the
+  squashed and narrowed shapes still read, and state this limit in the README.
+- Check expressions as rig data and as renders. Add checkpoints for eye scale
+  and brow tilt per clip frame (Blurbie: neutral eye scale Y above 0.95, happy
+  at most 0.40, angry at most 0.65 with brow quaternion Z at least 0.14), keep
+  an honest edge-stretch cap, and check seam growth and new collisions over all
+  samples (Blurbie happy squash 0.68 gives 1.871x max stretch, under 1.9x).
+  Render front and three-quarter closeups of each expression; if a forehead
+  crease or dent shows, widen the outer falloff or lower the amplitude.
+
 ### Thin closed shells: frills, skirts, fins, collars
 
 - Build a frill as a closed thin shell: outer skin off the part, inner skin
@@ -454,6 +562,16 @@ registry alone cannot reach the result.
   between parts; add builder checks (triangle–triangle crossings,
   vertex–triangle distance) and assert the expected values. No intersection
   helpers ship with SIMP; put compact copies in the builder script.
+- Posed and animated frames need the same test. Evaluate the skinned mesh at
+  every frame (or a dense sample plus every key extreme) and test held
+  objects and limbs against the body and scene: assert 0 triangle–triangle
+  crossings and a gap on visible surfaces. A held prop moves with the hand
+  and its own bone, so an arm key swings its full length, and interpolation
+  between two clean keys can still sweep it through geometry. Fix the arm or
+  hand angle, the prop-bone rotation, the grip or the motion range, then
+  render the frames with `simp shot ... --time T` and look at them. The
+  Cthulhu laugh clip failed this rule: the trident passes through the
+  character's own head.
 - Parts meant to embed or nearly touch (wing roots, an eyelid on an eye,
   finger roots in a palm, a mouth-corner blob) do not need positive clearance.
   Assert the intended overlap or containment, measure clearance only on
@@ -526,5 +644,12 @@ and expected numbers (run them from the folder that holds the recipe with
 - Do not accept one flattering view, and do not omit the script from delivery.
 - Do not write `.simp` packages by hand when commands can do the job, and do
   not treat `ok: true` as proof of a closed shell or of no self-intersection.
+- Do not let a limb, hair or held object enter the space of other geometry in
+  a model, pose or clip unless the brief specifies that contact or
+  penetration; test posed frames, not only the rest mesh.
 - Do not paint a pattern across overlapping primitives when it must read as
   one whole texture; use one mesh and one chart.
+- Do not add separate eye or brow parts, or swap expression paint layers, to
+  show moods on a painted face; use face-control bones with smooth host
+  weights and key them in the clips (see "Painted faces that change
+  expression" above).

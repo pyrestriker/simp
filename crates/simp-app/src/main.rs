@@ -70,13 +70,19 @@ use serde_json::{Value, json};
 use settings::{SHORTCUT_KEYS, Settings, ShortcutAction, ShortcutMode};
 #[cfg(not(target_arch = "wasm32"))]
 use settings::{load_settings, settings_path, store_settings};
-use simp_core::mesh::ops::{BEVEL_PROFILE_DEFAULT, Draw, Shape, push_pull};
+use simp_core::mesh::ops::{
+    AUTO_MESH_BRIDGE_DISTANCE_DEFAULT, AUTO_MESH_BRIDGE_DISTANCE_MAX,
+    AUTO_MESH_BRIDGE_DISTANCE_MIN, AUTO_MESH_SMOOTH_ITERATIONS_DEFAULT,
+    AUTO_MESH_SMOOTH_ITERATIONS_MAX, AutoMeshPoly, BEVEL_PROFILE_DEFAULT, Draw, Shape, push_pull,
+};
 use simp_core::rig::BoneEditPart as BonePart;
 use simp_core::sculpt::{Brush as SculptBrush, DAB_SPACING, MaskOptions, SculptDab, SculptOptions};
 use simp_core::{
-    Animation, AnimationPreset, DEFAULT_WEIGHT_RADIUS, DEFAULT_WEIGHT_STRENGTH, EdgeId, FaceId,
-    Falloff, Hair, HairTrack, MarkerTrack, Mesh, Mode as MeshMode, Pose, Report, Selection,
-    StrokeDab, StrokeTool, VertId, WeightDab, WeightPaintMode, paint_weights,
+    Animation, AnimationPreset, DEFAULT_WEIGHT_RADIUS, DEFAULT_WEIGHT_STRENGTH, EdgeId, FaceFrame,
+    FaceId, Falloff, Hair, HairTrack, MarkerTrack, Mesh, Mode as MeshMode, Pose, Report,
+    SURFACE_CURVE_KEY_TIME_EPSILON, SURFACE_CURVE_SEGMENTS, Selection, StrokeDab, StrokeTool,
+    SurfaceCurveKey, SurfaceCurveStyle, SurfaceCurveTrack, SurfaceCurves, VertId, WeightDab,
+    WeightPaintMode, paint_weights,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use simp_render::card::CardRenderer;
@@ -98,6 +104,9 @@ const PICK_REACH: f32 = 22.0;
 const PICK_HOVER: Color32 = Color32::from_rgba_unmultiplied_const(255, 205, 120, 170);
 /// Ink of the draw preview line and its placed points.
 const DRAW_INK: Color32 = Color32::from_rgb(255, 210, 90);
+/// Ink of a stored surface curve, and of the picked one.
+const CURVE_INK: Color32 = Color32::from_rgb(110, 230, 255);
+const CURVE_SELECTED: Color32 = Color32::from_rgb(255, 255, 255);
 /// The six sculpt brushes, in key order.
 const BRUSHES: [&str; 6] = ["Draw", "Grab", "Smooth", "Flatten", "Pinch", "Crease"];
 /// Index of the Smooth brush in [`BRUSHES`], used by tests.
@@ -187,7 +196,7 @@ fn sculpt_status(brush: SculptBrush, mask: bool, erase: bool) -> String {
 }
 
 /// The draw type options of the Draw tool, in branch panel order.
-const DRAW_TYPES: [(Shape, icons::Icon, &str, &str); 5] = [
+const DRAW_TYPES: [(Shape, icons::Icon, &str, &str); 6] = [
     (
         Shape::Line,
         icons::Icon::Line,
@@ -211,6 +220,12 @@ const DRAW_TYPES: [(Shape, icons::Icon, &str, &str); 5] = [
         icons::Icon::Arc,
         "Arc",
         "Click a centre, a start and an end to draw an arc on a face",
+    ),
+    (
+        Shape::Bezier,
+        icons::Icon::Bezier,
+        "Bezier",
+        "Click a start, two handles and an end to draw a Bezier curve on a face",
     ),
     (
         Shape::Polyline,
@@ -631,6 +646,7 @@ fn shape_name(shape: Shape) -> &'static str {
         Shape::Rect => "rect",
         Shape::Circle => "circle",
         Shape::Arc => "arc",
+        Shape::Bezier => "bezier",
         Shape::Polyline => "polyline",
     }
 }
@@ -645,7 +661,11 @@ fn draw_type_label(shape: Shape) -> &'static str {
 
 /// The status line for the active Draw type.
 fn draw_status(shape: Shape) -> String {
-    format!("draw ({}): drag on a face", draw_type_label(shape))
+    let action = match shape {
+        Shape::Bezier => "click a start, two handles and an end on a face",
+        _ => "drag on a face",
+    };
+    format!("draw ({}): {action}", draw_type_label(shape))
 }
 
 /// The rail label of a hair grooming tool.
@@ -906,8 +926,8 @@ struct DrawDrag {
     face: Option<FaceId>,
 }
 
-/// A click-by-click draw: an arc or a poly, with the plane it lies on and the
-/// points placed so far.
+/// A click-by-click draw: an arc, Bezier curve or poly, with the plane it lies
+/// on and the points placed so far.
 #[derive(Clone)]
 struct PathDraw {
     plane: DrawDrag,
@@ -1067,11 +1087,60 @@ struct WeightStroke {
     dabs: Vec<WeightDab>,
 }
 
+/// Surface curve style fields shown in the Animate shelf, plus the playhead
+/// time and keyed track they were loaded from. Manual edits stay until the
+/// playhead or keyed track changes.
+#[derive(Clone, Default)]
+struct CurveKeyDraft {
+    style: SurfaceCurveStyle,
+    source: Option<(f32, SurfaceCurveTrack, SurfaceCurveStyle)>,
+    edited: bool,
+}
+
+impl CurveKeyDraft {
+    fn sync(&mut self, time: f32, track: &SurfaceCurveTrack, curve_default: SurfaceCurveStyle) {
+        let default_source = if track.is_empty() {
+            curve_default
+        } else {
+            SurfaceCurveStyle::default()
+        };
+        let stale = match &self.source {
+            Some((source_time, source_track, source_default)) => {
+                (source_time - time).abs() > 1e-6
+                    || source_track != track
+                    || *source_default != default_source
+            }
+            None => true,
+        };
+        if stale {
+            self.style = if track.is_empty() {
+                curve_default
+            } else {
+                track.style_at(time)
+            };
+            self.source = Some((time, track.clone(), default_source));
+            self.edited = false;
+        }
+    }
+}
+
+/// Live Model shelf edit of one picked surface curve's own style. Manual
+/// width drags and colour picker changes preview on the document without
+/// history; finishing commits one `surface.curve.set_style` undo step.
+struct CurveStyleEdit {
+    id: u32,
+    before: SurfaceCurves,
+    /// True once the colour picker changed this edit, so its popup close
+    /// commits the session.
+    color_picker: bool,
+}
+
 /// Which keyed track a timeline key dot belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TimelineTrack {
     Bone(usize),
     Hair,
+    Curve,
 }
 
 /// One timeline key drag, from press to release. The clip, pose, hair keys and
@@ -1083,6 +1152,7 @@ struct TimelineKeyDrag {
     to_time: f32,
     before_animation: Animation,
     before_hair_animation: HairTrack,
+    before_surface_curve_animation: SurfaceCurveTrack,
     before_pose: Pose,
     before_time: f32,
 }
@@ -1523,6 +1593,66 @@ fn parse_shot_view(view: &str) -> Result<simp_render::shot::ShotView, String> {
     })
 }
 
+/// Inputs for one headless shot curve overlay pass.
+#[cfg(not(target_arch = "wasm32"))]
+struct ShotCurvePass<'a> {
+    doc: &'a Document,
+    mesh: &'a Mesh,
+    visible: Option<&'a [bool]>,
+    camera: &'a OrbitCamera,
+    triangles: &'a simp_core::tri::TriMesh,
+    size: [u32; 2],
+    time: f32,
+}
+
+/// Draw visible surface curves over a headless shot frame. Curves belong to
+/// cage faces, so skip them when a tessellation preview (different face count)
+/// is rendered instead of the cage.
+#[cfg(not(target_arch = "wasm32"))]
+fn draw_shot_surface_curves(pixels: &mut [u8], pass: ShotCurvePass<'_>) {
+    let ShotCurvePass {
+        doc,
+        mesh,
+        visible,
+        camera,
+        triangles,
+        size: [width, height],
+        time,
+    } = pass;
+    if mesh.face_count() != doc.mesh.face_count() {
+        return;
+    }
+    let global_style = doc
+        .has_surface_curve_keys()
+        .then(|| doc.surface_curve_style_at(time));
+    if global_style
+        .is_some_and(|style| !style.visible || style.opacity <= 0.0 || style.width <= 0.0)
+    {
+        return;
+    }
+    let visible = visible.filter(|faces| faces.len() == doc.mesh.face_count());
+    for curve in doc.surface_curves.curves() {
+        if !face_visible(visible, curve.face) {
+            continue;
+        }
+        let style = global_style.unwrap_or_else(|| doc.surface_curve_style_for_curve(curve, time));
+        if !style.visible || style.opacity <= 0.0 || style.width <= 0.0 {
+            continue;
+        }
+        let Some(frame) = FaceFrame::of(mesh, curve.face) else {
+            continue;
+        };
+        let line = curve.world_samples(frame, SURFACE_CURVE_SEGMENTS);
+        let overlay = simp_render::shot::CurveOverlay {
+            lines: std::slice::from_ref(&line),
+            color: style.color,
+            opacity: style.opacity,
+            width: style.width,
+        };
+        simp_render::shot::draw_curve_overlay(pixels, width, height, camera, triangles, &overlay);
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn run_still_shot(
     file: &Path,
@@ -1557,7 +1687,7 @@ fn run_still_shot(
             simp_tools::run(&mut doc, "rig.evaluate", &json!({"time": time}))?;
         } else if !doc.has_animation_keys() {
             return Err(format!(
-                "{} has no keyed bone, hair, camera or part visibility animation for --time",
+                "{} has no keyed bone, hair, camera, part visibility or surface curve animation for --time",
                 file.display()
             ));
         }
@@ -1591,7 +1721,19 @@ fn run_still_shot(
         camera: &camera,
     };
     let [width, height] = simp_render::shot::SHOT_SIZE;
-    let pixels = simp_render::shot::render(&scene, width, height)?;
+    let mut pixels = simp_render::shot::render(&scene, width, height)?;
+    draw_shot_surface_curves(
+        &mut pixels,
+        ShotCurvePass {
+            doc: &doc,
+            mesh: &mesh,
+            visible: visible.as_deref(),
+            camera: &camera,
+            triangles: &triangles,
+            size: [width, height],
+            time: time.unwrap_or(0.0),
+        },
+    );
     write_png(out, width, height, &pixels)
         .map_err(|error| format!("cannot write {}: {error}", out.display()))?;
     Ok(format!("wrote {} ({}x{})", out.display(), width, height))
@@ -1655,7 +1797,7 @@ fn run_animation_shot(
     }
     if !doc.has_animation_keys() {
         return Err(format!(
-            "{} has no keyed bone, hair, camera or part visibility animation for --fps and --duration",
+            "{} has no keyed bone, hair, camera, part visibility or surface curve animation for --fps and --duration",
             file.display()
         ));
     }
@@ -1726,7 +1868,20 @@ fn run_animation_shot(
                 renderer.insert(simp_render::shot::HeadlessRenderer::new(&scene)?)
             }
         };
-        active.render(&triangles, &camera, width, height)
+        let mut pixels = active.render(&triangles, &camera, width, height)?;
+        draw_shot_surface_curves(
+            &mut pixels,
+            ShotCurvePass {
+                doc: &doc,
+                mesh: &mesh,
+                visible: visible.as_deref(),
+                camera: &camera,
+                triangles: &triangles,
+                size: [width, height],
+                time,
+            },
+        );
+        Ok(pixels)
     };
     export_animation(out, width, height, fps, frame_count, render_frame)
 }
@@ -2000,6 +2155,40 @@ impl BevelPreview {
     }
 }
 
+/// Live auto-mesh settings and preview. The document stays unchanged until
+/// Apply merges the selected pieces as one undo step.
+struct AutoMeshDialog {
+    bridge_distance: f32,
+    smooth: bool,
+    smooth_iterations: u32,
+    poly: AutoMeshPoly,
+    preview: AutoMeshPreview,
+}
+
+/// Live auto-mesh preview built on a copy of the mesh.
+enum AutoMeshPreview {
+    /// The merged copy with its counts and bridge count.
+    Ready {
+        before: usize,
+        after: usize,
+        pieces: usize,
+        bridges: usize,
+        mesh: Mesh,
+    },
+    /// Why the preview could not be built.
+    Refused { error: String },
+}
+
+impl AutoMeshPreview {
+    /// The merged copy, or `None` when the preview was refused.
+    fn mesh(&self) -> Option<&Mesh> {
+        match self {
+            Self::Ready { mesh, .. } => Some(mesh),
+            Self::Refused { .. } => None,
+        }
+    }
+}
+
 /// Apply the saved non-rest pose to a display mesh in place when `apply` is
 /// true and the pose vertex count matches the display mesh.
 fn apply_display_pose(doc: &Document, mesh: &mut Mesh, apply: bool) {
@@ -2055,16 +2244,19 @@ fn vert_visible(mesh: &Mesh, vert: VertId, visible: Option<&[bool]>) -> bool {
     }
 }
 
-/// The mesh the viewport should draw: a ready bevel preview wins, a refused
-/// preview falls back to the cage, then the cage/surface choice follows
-/// `show_cage`.
+/// The mesh the viewport should draw: a ready auto-mesh preview wins, then a
+/// ready bevel preview, a refused preview falls back to the cage, then the
+/// cage/surface choice follows `show_cage`.
 fn preview_source<'a>(
     bevel: Option<&'a BevelPreview>,
+    auto_mesh: Option<&'a AutoMeshDialog>,
     cage: &'a Mesh,
     tessellated: Option<&'a Mesh>,
     show_cage: bool,
 ) -> &'a Mesh {
-    if let Some(preview) = bevel {
+    if let Some(dialog) = auto_mesh {
+        dialog.preview.mesh().unwrap_or(cage)
+    } else if let Some(preview) = bevel {
         preview.mesh().unwrap_or(cage)
     } else if show_cage {
         cage
@@ -2156,6 +2348,8 @@ struct App {
     bevel_profile: f32,
     /// Live bevel preview shown in the viewport, if any.
     bevel_preview: Option<BevelPreview>,
+    /// Auto-mesh dialog and its live preview, if open.
+    auto_mesh: Option<AutoMeshDialog>,
     /// Sculpt brush radius in metres.
     sculpt_radius: f32,
     /// Sculpt brush strength from 0 to 1.
@@ -2190,6 +2384,14 @@ struct App {
     animate_tool: AnimateTool,
     /// Current keyframe path time in seconds.
     animation_time: f32,
+    /// Surface curve style draft in the Animate shelf for the next style key.
+    curve_key_draft: CurveKeyDraft,
+    /// Time of the surface curve style key selected on the Animate timeline.
+    selected_curve_key: Option<f32>,
+    /// Time of the surface curve style key under the timeline pointer.
+    hovered_curve_key: Option<f32>,
+    /// Live Model shelf edit of the picked surface curve's own style.
+    curve_style_edit: Option<CurveStyleEdit>,
     /// Timeline length in seconds; playback and scrubbing stay in 0..=this.
     timeline_duration: f32,
     /// Name used by the next timeline marker set from the Animate shelf.
@@ -2307,8 +2509,10 @@ struct App {
     /// The draw type that D swaps back to while Draw is active.
     previous_draw_shape: Shape,
     draw_drag: Option<DrawDrag>,
-    /// An arc or poly draw in progress.
+    /// An arc, Bezier or poly draw in progress.
     path: Option<PathDraw>,
+    /// The surface curve picked in Select mode.
+    selected_curve: Option<u32>,
     /// The axis the line stroke is locked to, if any.
     axis_lock: Option<Vec3>,
     /// The rail, branching panel, shelf and top bar buttons of the last frame,
@@ -2519,6 +2723,7 @@ impl App {
             bevel_segments: 1,
             bevel_profile: BEVEL_PROFILE_DEFAULT,
             bevel_preview: None,
+            auto_mesh: None,
             sculpt_radius: simp_core::sculpt::DEFAULT_SCULPT_RADIUS,
             sculpt_strength: simp_core::sculpt::DEFAULT_SCULPT_STRENGTH,
             sculpt_falloff: Falloff::Smooth,
@@ -2538,6 +2743,10 @@ impl App {
             pose_before: None,
             animate_tool: AnimateTool::WeightPaint,
             animation_time: 0.0,
+            curve_key_draft: CurveKeyDraft::default(),
+            selected_curve_key: None,
+            hovered_curve_key: None,
+            curve_style_edit: None,
             timeline_duration: 2.0,
             marker_name: "Start".to_string(),
             timeline_zoom: 1.0,
@@ -2609,6 +2818,7 @@ impl App {
             previous_draw_shape,
             draw_drag: None,
             path: None,
+            selected_curve: None,
             axis_lock: None,
             hits: Vec::new(),
             demo,
@@ -2669,11 +2879,17 @@ impl App {
                 self.doc.camera.clone(),
                 self.doc.part_visibility.clone(),
                 self.doc.markers.clone(),
+                self.doc.surface_curve_animation.clone(),
             )
         });
         if self.bevel_preview.is_some() && (id == "io.save" || id.starts_with("io.export")) {
             self.status =
                 "apply or cancel the bevel preview before saving or exporting".to_string();
+            return;
+        }
+        if self.auto_mesh.is_some() && (id == "io.save" || id.starts_with("io.export")) {
+            self.status =
+                "apply or cancel the auto-mesh preview before saving or exporting".to_string();
             return;
         }
         #[cfg(target_arch = "wasm32")]
@@ -2737,12 +2953,14 @@ impl App {
                         before_camera,
                         before_visibility,
                         before_markers,
+                        before_curves,
                     )| {
                         *before_animation != self.doc.animation
                             || *before_hair != self.doc.hair_animation
                             || *before_camera != self.doc.camera
                             || *before_visibility != self.doc.part_visibility
                             || *before_markers != self.doc.markers
+                            || *before_curves != self.doc.surface_curve_animation
                     },
                 );
                 if animation_changed
@@ -2760,6 +2978,10 @@ impl App {
                             | "hair.remove_key"
                             | "hair.move_key"
                             | "hair.clear_keys"
+                            | "surface.curve.set_key"
+                            | "surface.curve.remove_key"
+                            | "surface.curve.move_key"
+                            | "surface.curve.clear_keys"
                             | "marker.set"
                             | "marker.remove"
                             | "marker.clear"
@@ -2767,6 +2989,7 @@ impl App {
                 {
                     self.sync_timeline_after_history();
                 }
+                self.prune_curve_key_selection();
                 self.status = match id {
                     "cloth.convert" => "cloth is ready; press Let fall to drop it".to_string(),
                     "cloth.drop" => "cloth rests on the closed objects".to_string(),
@@ -2855,6 +3078,22 @@ impl App {
                     }
                     "marker.remove" => "marker removed".to_string(),
                     "marker.clear" => "markers cleared".to_string(),
+                    "surface.curve.add" => {
+                        format!(
+                            "surface curve added on face {}",
+                            params.get("face").and_then(Value::as_u64).unwrap_or(0)
+                        )
+                    }
+                    "surface.curve.remove" => "surface curve removed".to_string(),
+                    "surface.curve.set_style" => "surface curve style updated".to_string(),
+                    "surface.curve.bake" => "surface curves baked into the mesh".to_string(),
+                    "surface.curve.set_key" => "surface curve style key set".to_string(),
+                    "surface.curve.remove_key" => "surface curve style key removed".to_string(),
+                    "surface.curve.move_key" => {
+                        let to = params.get("to").and_then(Value::as_f64).unwrap_or(0.0);
+                        format!("moved curve key to {to:.2} s")
+                    }
+                    "surface.curve.clear_keys" => "surface curve style keys cleared".to_string(),
                     "sculpt.mask" => "sculpt mask updated".to_string(),
                     "paint.unwrap" => format!(
                         "paint ready: {} layers at {} px",
@@ -2894,7 +3133,7 @@ impl App {
     fn refresh_paint_only(&mut self, changed: bool) {
         // A visible bevel preview belongs to the old document state; clear it
         // through the full refresh like any other command.
-        if self.bevel_preview.is_some() {
+        if self.bevel_preview.is_some() || self.auto_mesh.is_some() {
             self.refresh();
             return;
         }
@@ -2909,6 +3148,13 @@ impl App {
     /// unsaved mark.
     fn refresh(&mut self) {
         self.bevel_preview = None;
+        self.auto_mesh = None;
+        if self
+            .selected_curve
+            .is_some_and(|id| self.doc.surface_curves.get(id).is_none())
+        {
+            self.selected_curve = None;
+        }
         self.clear_invalid_vector_selection();
         self.report = simp_core::mesh::validate::check(&self.doc.mesh);
         let bones = self.doc.rig.skeleton().bone_count();
@@ -2967,15 +3213,248 @@ impl App {
         had
     }
 
+    /// Open the Auto-mesh dialog for the selected object group and build its
+    /// first live preview. The document is unchanged until Apply.
+    fn open_auto_mesh_dialog(&mut self) {
+        if self.pieces() < 2 {
+            self.status = "select at least two separate pieces to auto-mesh".to_string();
+            return;
+        }
+        self.cancel_pointer_edit();
+        self.clear_bevel_preview();
+        self.radial = None;
+        self.command_bar = None;
+        self.close_picker();
+        self.auto_mesh = Some(AutoMeshDialog {
+            bridge_distance: AUTO_MESH_BRIDGE_DISTANCE_DEFAULT,
+            smooth: true,
+            smooth_iterations: AUTO_MESH_SMOOTH_ITERATIONS_DEFAULT,
+            poly: AutoMeshPoly::Quads,
+            preview: AutoMeshPreview::Refused {
+                error: String::new(),
+            },
+        });
+        self.update_auto_mesh_preview();
+    }
+
+    /// Build or update the live auto-mesh preview from the current dialog
+    /// settings. The document is not changed.
+    fn update_auto_mesh_preview(&mut self) {
+        let Some(dialog) = self.auto_mesh.as_ref() else {
+            return;
+        };
+        let bridge_distance = dialog.bridge_distance;
+        let smooth = dialog.smooth;
+        let smooth_iterations = dialog.smooth_iterations;
+        let poly = dialog.poly;
+        let before = self.doc.mesh.face_count();
+        let pieces = self.pieces();
+        match self
+            .doc
+            .preview_auto_mesh(bridge_distance, smooth, smooth_iterations, poly.name())
+        {
+            Ok((mesh, _)) => {
+                let after = mesh.face_count();
+                let bridges = pieces.saturating_sub(1);
+                self.status = format!(
+                    "auto-mesh preview: {pieces} pieces -> 1 shape, {before} -> {after} faces; click Apply Auto-mesh"
+                );
+                if let Some(dialog) = self.auto_mesh.as_mut() {
+                    dialog.preview = AutoMeshPreview::Ready {
+                        before,
+                        after,
+                        pieces,
+                        bridges,
+                        mesh,
+                    };
+                }
+            }
+            Err(error) => {
+                self.status = format!("auto-mesh preview: {error}");
+                if let Some(dialog) = self.auto_mesh.as_mut() {
+                    dialog.preview = AutoMeshPreview::Refused { error };
+                }
+            }
+        }
+        self.upload_mesh();
+    }
+
+    /// Drop the Auto-mesh dialog and preview and show the document mesh again.
+    fn clear_auto_mesh_preview(&mut self) -> bool {
+        let had = self.auto_mesh.take().is_some();
+        if had {
+            self.upload_mesh();
+        }
+        had
+    }
+
+    /// Auto-mesh dialog: bridge distance, smoothing, poly preference and a live
+    /// preview summary. Apply merges the selected pieces as one undo step.
+    fn auto_mesh_ui(&mut self, ctx: &egui::Context) {
+        let Some(dialog) = self.auto_mesh.as_ref() else {
+            return;
+        };
+        let mut bridge_distance = dialog.bridge_distance;
+        let mut smooth = dialog.smooth;
+        let mut smooth_iterations = dialog.smooth_iterations;
+        let mut poly = dialog.poly;
+        let ready = matches!(dialog.preview, AutoMeshPreview::Ready { .. });
+        let info = match &dialog.preview {
+            AutoMeshPreview::Ready {
+                before,
+                after,
+                pieces,
+                bridges,
+                ..
+            } => Some(format!(
+                "Preview: {pieces} pieces joined with {bridges} bridge{} · {before} -> {after} faces",
+                if *bridges == 1 { "" } else { "s" }
+            )),
+            AutoMeshPreview::Refused { .. } => None,
+        };
+        let error = match &dialog.preview {
+            AutoMeshPreview::Refused { error } => Some(error.clone()),
+            AutoMeshPreview::Ready { .. } => None,
+        };
+        let mut changed = false;
+        let mut apply = false;
+        let mut cancel = false;
+        let modal = egui::Modal::new(egui::Id::unique("auto-mesh dialog")).show(ctx, |ui| {
+            ui.set_width(400.0);
+            ui.heading("Auto-mesh");
+            ui.label("Join the selected objects into one connected shape with a bridge across each gap.");
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.label("Bridge distance");
+                let response = hover_hint(
+                    ui.add(
+                        egui::DragValue::new(&mut bridge_distance)
+                            .range(
+                                AUTO_MESH_BRIDGE_DISTANCE_MIN..=AUTO_MESH_BRIDGE_DISTANCE_MAX,
+                            )
+                            .speed(0.01)
+                            .fixed_decimals(2)
+                            .suffix(" m"),
+                    ),
+                    "Largest gap between objects that a bridge can span, in metres. The preview updates as it changes.",
+                );
+                self.hits.push(("Bridge distance", response.rect));
+                changed |= response.changed();
+            });
+            let response = hover_hint(
+                ui.checkbox(&mut smooth, "Smooth joins"),
+                "Smooth the new bridge joints with Taubin smoothing.",
+            );
+            self.hits.push(("Smooth joins", response.rect));
+            changed |= response.changed();
+            ui.horizontal(|ui| {
+                ui.label("Smoothing iterations");
+                let response = hover_hint(
+                    ui.add_enabled(
+                        smooth,
+                        egui::DragValue::new(&mut smooth_iterations)
+                            .range(1..=AUTO_MESH_SMOOTH_ITERATIONS_MAX)
+                            .speed(1.0),
+                    ),
+                    "How many smoothing passes to apply to the new bridge joints.",
+                );
+                self.hits.push(("Smoothing iterations", response.rect));
+                changed |= response.changed();
+            });
+            ui.horizontal(|ui| {
+                ui.label("Poly type");
+                let response = hover_hint(
+                    ui.selectable_label(poly == AutoMeshPoly::Tris, "Tris"),
+                    "Prefer triangles: triangulate the merged shape.",
+                );
+                self.hits.push(("Tris", response.rect));
+                if response.clicked() && poly != AutoMeshPoly::Tris {
+                    poly = AutoMeshPoly::Tris;
+                    changed = true;
+                }
+                let response = hover_hint(
+                    ui.selectable_label(poly == AutoMeshPoly::Quads, "Quads"),
+                    "Prefer quads: keep quads where they stay planar and use triangles only where needed.",
+                );
+                self.hits.push(("Quads", response.rect));
+                if response.clicked() && poly != AutoMeshPoly::Quads {
+                    poly = AutoMeshPoly::Quads;
+                    changed = true;
+                }
+            });
+            ui.separator();
+            if let Some(error) = &error {
+                ui.colored_label(
+                    Color32::from_rgb(255, 160, 90),
+                    format!("Auto-mesh preview: {error}"),
+                );
+            } else if let Some(info) = &info {
+                ui.label(info);
+            }
+            ui.separator();
+            ui.horizontal(|ui| {
+                let response = hover_hint(
+                    ui.add_enabled(ready, egui::Button::new("Apply Auto-mesh")),
+                    "Merge the selected objects into one shape with these settings. This is one undo step.",
+                );
+                self.hits.push(("Apply Auto-mesh", response.rect));
+                if response.clicked() {
+                    apply = true;
+                }
+                let response = hover_hint(
+                    ui.button("Cancel"),
+                    "Close the dialog and leave the objects as they are.",
+                );
+                self.hits.push(("Cancel", response.rect));
+                if response.clicked() {
+                    cancel = true;
+                }
+            });
+        });
+        if modal.should_close() {
+            cancel = true;
+        }
+        if (changed || apply)
+            && let Some(dialog) = self.auto_mesh.as_mut()
+        {
+            dialog.bridge_distance = bridge_distance;
+            dialog.smooth = smooth;
+            dialog.smooth_iterations = smooth_iterations;
+            dialog.poly = poly;
+        }
+        if apply {
+            let params = json!({
+                "bridge_distance": bridge_distance,
+                "smooth": smooth,
+                "smooth_iterations": smooth_iterations,
+                "poly": poly.name(),
+            });
+            self.auto_mesh = None;
+            let revision = self.doc.revision();
+            self.run("mesh.auto_mesh", params);
+            if self.doc.revision() != revision {
+                self.status = format!(
+                    "auto-mesh done: {} faces in one shape",
+                    self.doc.mesh.face_count()
+                );
+            }
+        } else if cancel {
+            self.clear_auto_mesh_preview();
+            self.status = "auto-mesh cancelled".to_string();
+        } else if changed {
+            self.update_auto_mesh_preview();
+        }
+    }
+
     fn upload_mesh(&mut self) {
         #[cfg(test)]
         {
             self.mesh_uploads += 1;
         }
-        // Skip the tessellation preview while a bevel preview is shown; the
-        // bevel wins in the viewport and the tessellation readout stays at its
-        // last document value.
-        let tessellated = if self.bevel_preview.is_none() {
+        // Skip the tessellation preview while a bevel or auto-mesh preview is
+        // shown; the preview wins in the viewport and the tessellation readout
+        // stays at its last document value.
+        let tessellated = if self.bevel_preview.is_none() && self.auto_mesh.is_none() {
             let (mut mesh, error) = self.doc.preview_mesh();
             apply_display_pose(&self.doc, &mut mesh, self.mode == Mode::Animate);
             self.preview_faces = mesh.face_count();
@@ -2985,11 +3464,13 @@ impl App {
             None
         };
         let paint_ok = self.paint_ready();
-        let shown = if self.mode == Mode::Paint && paint_ok {
+        let showing_preview = self.bevel_preview.is_some() || self.auto_mesh.is_some();
+        let shown = if self.mode == Mode::Paint && paint_ok && !showing_preview {
             &self.doc.mesh
         } else {
             preview_source(
                 self.bevel_preview.as_ref(),
+                self.auto_mesh.as_ref(),
                 &self.doc.mesh,
                 tessellated.as_ref(),
                 self.show_cage,
@@ -2998,7 +3479,7 @@ impl App {
         let show_paint = paint_ok && self.doc.paint.uv().matches_mesh(shown);
         let visible = if std::ptr::eq(shown, &self.doc.mesh) {
             self.doc.visible_faces_at(self.animation_time)
-        } else if self.bevel_preview.is_some() {
+        } else if self.bevel_preview.is_some() || self.auto_mesh.is_some() {
             None
         } else {
             self.doc.visible_faces_for_mesh(shown, self.animation_time)
@@ -3067,6 +3548,7 @@ impl App {
             || self.last_autosave_rev == Some(self.doc.revision())
             || self.last_autosave.elapsed() < AUTOSAVE
             || self.bevel_preview.is_some()
+            || self.auto_mesh.is_some()
         {
             return;
         }
@@ -3092,6 +3574,7 @@ impl App {
             || self.web_recovery_saved_rev == self.doc.revision()
             || self.last_autosave.elapsed() < AUTOSAVE
             || self.bevel_preview.is_some()
+            || self.auto_mesh.is_some()
             || self.web_save_pending.is_some()
             || self.web_recovery_store_op.is_some()
         {
@@ -3205,6 +3688,7 @@ impl App {
             || self.reference_dialog_open
             || self.reference_crop.is_some()
             || self.recovery_prompt_open()
+            || self.auto_mesh.is_some()
         {
             return;
         }
@@ -3269,6 +3753,7 @@ impl App {
                 || self.bone_drag.is_some()
                 || self.bone_add_start.is_some()
                 || self.pose_before.is_some()
+                || self.curve_style_edit.is_some()
                 || key_drag
                 || marker_drag;
             if egui::Popup::is_any_open(ctx) {
@@ -3339,9 +3824,17 @@ impl App {
         }
         if self.mode == Mode::Model
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Delete))
-            && !self.doc.selection.is_empty()
         {
-            self.run("mesh.delete", json!({}));
+            if let Some(id) = self
+                .selected_curve
+                .filter(|id| self.doc.surface_curves.get(*id).is_some())
+            {
+                self.commit_curve_style_edit();
+                self.selected_curve = None;
+                self.run("surface.curve.remove", json!({"id": id}));
+            } else if !self.doc.selection.is_empty() {
+                self.run("mesh.delete", json!({}));
+            }
         }
     }
 
@@ -3363,6 +3856,7 @@ impl App {
         if self.tool != tool {
             self.cancel_pointer_edit();
             self.clear_bevel_preview();
+            self.auto_mesh = None;
             self.previous_tool = self.tool;
             self.tool = tool;
         }
@@ -3529,6 +4023,7 @@ impl App {
         if self.mode != mode {
             self.cancel_pointer_edit();
             self.clear_bevel_preview();
+            self.auto_mesh = None;
             if self.mode == Mode::Animate {
                 self.animate_playing = false;
             }
@@ -3561,10 +4056,12 @@ impl App {
     fn cancel_pointer_edit_with_status(&mut self) -> bool {
         let marker_drag = self.marker_drag.is_some();
         let key_drag = self.timeline_key_drag.is_some();
+        let curve_style_edit = self.curve_style_edit.is_some();
         let animate_edit = self.pose_drag.is_some()
             || self.bone_drag.is_some()
             || self.bone_add_start.is_some()
             || self.pose_before.is_some()
+            || curve_style_edit
             || key_drag
             || marker_drag;
         let paint_edit = self.paint.has_live_edit();
@@ -3573,6 +4070,8 @@ impl App {
             self.status = "marker move cancelled".to_string();
         } else if key_drag {
             self.status = "key move cancelled".to_string();
+        } else if curve_style_edit {
+            self.status = "curve style edit cancelled".to_string();
         } else if animate_edit {
             self.status = "bone edit cancelled".to_string();
         } else if paint_edit {
@@ -3612,6 +4111,9 @@ impl App {
             self.doc.mesh = mesh;
             self.doc.selection = selection;
             self.upload_mesh();
+        }
+        if let Some(edit) = self.curve_style_edit.take() {
+            self.doc.surface_curves = edit.before;
         }
         self.cancel_paint_edit();
         let mut upload = self.cancel_weight_stroke();
@@ -3823,6 +4325,9 @@ impl App {
         if self.bevel_preview.is_some() {
             return Err("apply or cancel the bevel preview before saving".into());
         }
+        if self.auto_mesh.is_some() {
+            return Err("apply or cancel the auto-mesh preview before saving".into());
+        }
         let previous_path = self.doc_path.clone();
         let backup = if make_backup {
             backup_current_save(path)?
@@ -4033,6 +4538,10 @@ impl App {
     fn web_save(&mut self, choose: bool) {
         if self.bevel_preview.is_some() {
             self.status = "apply or cancel the bevel preview before saving".to_string();
+            return;
+        }
+        if self.auto_mesh.is_some() {
+            self.status = "apply or cancel the auto-mesh preview before saving".to_string();
             return;
         }
         if self.web_save_pending.is_some() {
@@ -4408,7 +4917,15 @@ impl App {
             return;
         }
         self.frame_view();
+        self.use_object_selection_mode();
         self.status = format!("added a {primitive}");
+    }
+
+    /// Added objects select as whole pieces. Keep the shelf picker and the
+    /// stored selection mode in step without adding a history step.
+    fn use_object_selection_mode(&mut self) {
+        self.pick_mode = MeshMode::Object;
+        self.doc.selection.mode = MeshMode::Object;
     }
 
     // ----- picking -----------------------------------------------------------
@@ -4452,6 +4969,63 @@ impl App {
     /// The edge nearest the pointer in screen space, on `face` when the ray
     /// hits one, otherwise on the whole mesh. Only edges within `PICK_REACH`
     /// count, so a near miss around the silhouette still picks.
+    /// Screen points of a surface curve when its face is visible and points
+    /// toward the camera.
+    fn surface_curve_screen(
+        &self,
+        curve: &simp_core::SurfaceCurve,
+        rect: Rect,
+    ) -> Option<Vec<Pos2>> {
+        let visible = self.doc.visible_faces_at(self.animation_time);
+        self.surface_curve_screen_on(&self.doc.mesh, visible.as_deref(), curve, rect)
+    }
+
+    /// Screen points of a curve on `mesh`, when its face is visible and points
+    /// toward the camera.
+    fn surface_curve_screen_on(
+        &self,
+        mesh: &Mesh,
+        visible: Option<&[bool]>,
+        curve: &simp_core::SurfaceCurve,
+        rect: Rect,
+    ) -> Option<Vec<Pos2>> {
+        if !face_visible(visible, curve.face) {
+            return None;
+        }
+        let normal = mesh.face_normal(curve.face);
+        let centroid = mesh.face_centroid(curve.face);
+        if normal.dot(centroid - self.camera.eye()) > 0.0 {
+            return None;
+        }
+        let frame = FaceFrame::of(mesh, curve.face)?;
+        let world = curve.world_samples(frame, SURFACE_CURVE_SEGMENTS);
+        let screen: Vec<Pos2> = world
+            .iter()
+            .filter_map(|point| screen_of(&self.camera, rect, *point))
+            .collect();
+        (screen.len() == world.len()).then_some(screen)
+    }
+
+    /// The surface curve nearest the pointer in screen space, within
+    /// `PICK_REACH`, on a visible front-facing face.
+    fn surface_curve_at(&self, pointer: Pos2, rect: Rect) -> Option<u32> {
+        let mut best: Option<u32> = None;
+        let mut best_distance = PICK_REACH;
+        for curve in self.doc.surface_curves.curves() {
+            let Some(screen) = self.surface_curve_screen(curve, rect) else {
+                continue;
+            };
+            for pair in screen.windows(2) {
+                let distance = gizmo::segment_distance(pointer, pair[0], pair[1]);
+                if distance <= best_distance {
+                    best_distance = distance;
+                    best = Some(curve.id);
+                }
+            }
+        }
+        best
+    }
+
     fn nearest_edge(&self, face: Option<FaceId>, pointer: Pos2, rect: Rect) -> Option<EdgeId> {
         let visible = self.doc.visible_faces_at(self.animation_time);
         let visible = visible.as_deref();
@@ -4549,6 +5123,14 @@ impl App {
 
     fn click_select(&mut self, pointer: Pos2, rect: Rect, additive: bool) {
         self.clear_bevel_preview();
+        if let Some(id) = self.surface_curve_at(pointer, rect) {
+            self.selected_curve = Some(id);
+            self.status = format!(
+                "surface curve {id} selected; edit its width and colour in the Model shelf or press Delete to remove it"
+            );
+            return;
+        }
+        self.selected_curve = None;
         let (face, edge, vert) = self.pick_target(pointer, rect);
         let mut selection = self.doc.selection.clone();
         if face.is_none() && edge.is_none() && vert.is_none() {
@@ -4812,6 +5394,90 @@ impl App {
         }
     }
 
+    /// Draw every surface curve over the viewport, following its face frame.
+    /// In Animate mode the face frames come from the posed mesh. With no style
+    /// keys and no edited shelf draft, each curve previews its own colour and
+    /// width; with keys or an edited draft, the shelf draft previews the
+    /// document-wide style. In Model mode the picked curve previews its own
+    /// colour and width with white endpoint handles so the shelf controls show
+    /// their result directly; other curves keep the editable cyan preview.
+    fn draw_surface_curves(&self, ui: &egui::Ui, rect: Rect) {
+        let global_style = (self.mode == Mode::Animate
+            && (!self.doc.surface_curve_animation.is_empty() || self.curve_key_draft.edited))
+            .then_some(self.curve_key_draft.style);
+        if let Some(style) = global_style
+            && (!style.visible || style.opacity <= 0.0 || style.width <= 0.0)
+        {
+            return;
+        }
+        let posed = (self.mode == Mode::Animate).then(|| {
+            let mut mesh = self.doc.mesh.clone();
+            if let Ok(positions) = self.doc.deformed_positions()
+                && positions.len() == mesh.vert_count()
+            {
+                for (index, position) in positions.into_iter().enumerate() {
+                    mesh.set_position(VertId::new(index as u32), position);
+                }
+            }
+            mesh
+        });
+        let visible = self.doc.visible_faces_at(self.animation_time);
+        let mesh = posed.as_ref().unwrap_or(&self.doc.mesh);
+        let painter = ui.painter_at(rect);
+        for curve in self.doc.surface_curves.curves() {
+            let Some(screen) = self.surface_curve_screen_on(mesh, visible.as_deref(), curve, rect)
+            else {
+                continue;
+            };
+            let selected = self.mode == Mode::Model && self.selected_curve == Some(curve.id);
+            let paint = |stroke: egui::Stroke| {
+                for pair in screen.windows(2) {
+                    painter.line_segment([pair[0], pair[1]], stroke);
+                }
+            };
+            if selected {
+                if curve.width > 0.0 {
+                    paint(egui::Stroke::new(
+                        curve.width,
+                        Color32::from_rgb(curve.color[0], curve.color[1], curve.color[2]),
+                    ));
+                }
+                // White endpoint handles mark the picked curve without
+                // changing its apparent stroke width.
+                let edge = egui::Stroke::new(1.0, Color32::from_rgb(24, 32, 42));
+                for endpoint in [screen.first(), screen.last()].into_iter().flatten() {
+                    painter.circle_filled(*endpoint, 3.0, CURVE_SELECTED);
+                    painter.circle_stroke(*endpoint, 3.0, edge);
+                }
+                continue;
+            }
+            let style = global_style.or_else(|| {
+                (self.mode == Mode::Animate).then(|| {
+                    self.doc
+                        .surface_curve_style_for_curve(curve, self.animation_time)
+                })
+            });
+            let stroke = if let Some(style) = style {
+                if !style.visible || style.opacity <= 0.0 || style.width <= 0.0 {
+                    continue;
+                }
+                let alpha = (style.opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
+                egui::Stroke::new(
+                    style.width,
+                    Color32::from_rgba_unmultiplied(
+                        style.color[0],
+                        style.color[1],
+                        style.color[2],
+                        alpha,
+                    ),
+                )
+            } else {
+                egui::Stroke::new(2.0, CURVE_INK)
+            };
+            paint(stroke);
+        }
+    }
+
     /// Slightly highlight the vertex or edge that a click would select.
     fn draw_pick_hover(&self, ui: &egui::Ui, rect: Rect, pointer: Pos2) {
         if !rect.contains(pointer) || !matches!(self.pick_mode, MeshMode::Edge | MeshMode::Vert) {
@@ -4902,6 +5568,7 @@ impl App {
         };
         let verts = drag.selection.verts_of(&drag.mesh);
         let whole_mesh = drag.selection.covers_all_vertices(&drag.mesh);
+        let has_curves = !self.doc.surface_curves.is_empty();
         let mut mesh = drag.mesh.clone();
         let mut hair = drag.hair.clone();
         let mut rig = drag.rig.clone();
@@ -4952,6 +5619,15 @@ impl App {
                         Vec3::ONE + handle.axis() * (factor - 1.0)
                     }
                 };
+                if has_curves
+                    && ((scale.x - scale.y).abs() > 1e-5
+                        || (scale.x - scale.z).abs() > 1e-5
+                        || (scale.y - scale.z).abs() > 1e-5)
+                {
+                    self.status =
+                        "bake the surface curves first before a one-axis resize".to_string();
+                    return;
+                }
                 mesh.scale_verts(&verts, drag.centre, scale);
                 if whole_mesh {
                     hair.transform(drag.centre, Vec3::ZERO, Quat::IDENTITY, scale);
@@ -4991,6 +5667,10 @@ impl App {
                     }
                 }
             }
+        }
+        if has_curves && self.doc.surface_curves.validate(&mesh).is_err() {
+            self.status = "bake the surface curves first before changing a curved face".to_string();
+            return;
         }
         self.doc.mesh = mesh;
         self.doc.hair = hair;
@@ -5050,6 +5730,10 @@ impl App {
 
     /// Grab the face under the pointer, or the selected region it belongs to.
     fn start_push_pull(&mut self, rect: Rect, pointer: Pos2) {
+        if let Err(error) = self.doc.refuse_surface_curve_edit("push/pull") {
+            self.status = error;
+            return;
+        }
         let aspect = self.aspect(rect);
         let Some((face, _)) = self.ray_hit(ndc_of(rect, pointer), aspect) else {
             self.status = "drag a face to push or pull it".to_string();
@@ -5146,6 +5830,8 @@ impl App {
     fn viewport_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let mut open_click = None;
         let mut grow_hair = false;
+        let mut auto_mesh_open = false;
+        let pieces = self.pieces();
         egui::CentralPanel::no_frame().show(ui, |ui| {
             let rect = ui.available_rect_before_wrap();
             let response = ui.allocate_rect(rect, Sense::click_and_drag());
@@ -5156,6 +5842,21 @@ impl App {
             }
             let can_grow = !self.doc.selection.faces.is_empty();
             response.context_menu(|ui| {
+                let can_auto_mesh = pieces >= 2;
+                let auto_hint = if can_auto_mesh {
+                    "Auto-mesh the selected objects into one shape with a live preview."
+                } else {
+                    "Select at least two separate pieces first, then auto-mesh them."
+                };
+                let item = menu_hint(
+                    ui.add_enabled(can_auto_mesh, egui::Button::new("Auto-mesh")),
+                    auto_hint,
+                );
+                self.hits.push(("Auto-mesh", item.rect));
+                if item.clicked() {
+                    auto_mesh_open = true;
+                    ui.close();
+                }
                 let hint = if can_grow {
                     "Grow hair on the selected faces."
                 } else {
@@ -5196,7 +5897,7 @@ impl App {
             let pointer = response
                 .interact_pointer_pos()
                 .or_else(|| ctx.input(|i| i.pointer.latest_pos()));
-            if self.bevel_preview.is_none() {
+            if self.bevel_preview.is_none() && self.auto_mesh.is_none() {
                 self.draw_sculpt_mask(ui, rect);
                 self.draw_weight_overlay(ui, rect);
                 self.draw_bones(ui, rect);
@@ -5215,6 +5916,9 @@ impl App {
                 }
                 self.draw_selection(ui, rect);
             }
+            if matches!(self.mode, Mode::Model | Mode::Animate) {
+                self.draw_surface_curves(ui, rect);
+            }
             if self.mode == Mode::Paint {
                 self.draw_paint_uv_hover(ui, rect);
             }
@@ -5229,6 +5933,7 @@ impl App {
             };
             if let (Some(kind), Some(centre)) = (gizmo, centre)
                 && self.bevel_preview.is_none()
+                && self.auto_mesh.is_none()
             {
                 self.draw_gizmo(ui, rect, centre, kind);
             }
@@ -5378,6 +6083,9 @@ impl App {
                 open_click = self.first_run(ui, rect);
             }
         });
+        if auto_mesh_open {
+            self.open_auto_mesh_dialog();
+        }
         if grow_hair {
             self.run("hair.grow", json!({}));
         }
@@ -5657,6 +6365,8 @@ impl App {
     /// viewport samples its visibility and camera tracks at the start.
     fn reset_timeline_for_document(&mut self) {
         self.animation_time = 0.0;
+        self.selected_curve_key = None;
+        self.hovered_curve_key = None;
         self.timeline_zoom = 1.0;
         self.timeline_view_start = 0.0;
         self.animate_playing = false;
@@ -5958,6 +6668,166 @@ impl App {
 
     fn clear_hair_keys(&mut self) {
         self.run("hair.clear_keys", json!({}));
+    }
+
+    /// Preview a picked curve's own colour and width on the document without
+    /// recording history. The shelf commits one undo step when the gesture ends.
+    fn edit_picked_curve_style(&mut self, id: u32, color: [u8; 3], width: f32, color_picker: bool) {
+        if self
+            .curve_style_edit
+            .as_ref()
+            .is_some_and(|edit| edit.id != id)
+        {
+            self.commit_curve_style_edit();
+        }
+        if self.curve_style_edit.is_none() {
+            if self.doc.surface_curves.get(id).is_none() {
+                return;
+            }
+            self.curve_style_edit = Some(CurveStyleEdit {
+                id,
+                before: self.doc.surface_curves.clone(),
+                color_picker: false,
+            });
+        }
+        let width = width.clamp(0.0, simp_core::MAX_SURFACE_CURVE_WIDTH);
+        if let Some(edit) = self.curve_style_edit.as_mut() {
+            edit.color_picker |= color_picker;
+        }
+        if let Err(error) =
+            self.doc
+                .surface_curves
+                .set_style(&self.doc.mesh, id, Some(color), Some(width))
+        {
+            self.status = error;
+        }
+    }
+
+    /// Commit the live picked-curve style edit as one
+    /// `surface.curve.set_style` undo step.
+    fn commit_curve_style_edit(&mut self) {
+        let Some(edit) = self.curve_style_edit.take() else {
+            return;
+        };
+        if self.doc.surface_curves == edit.before {
+            return;
+        }
+        let Some(curve) = self.doc.surface_curves.get(edit.id) else {
+            self.doc.surface_curves = edit.before;
+            return;
+        };
+        let color = curve.color;
+        let width = curve.width;
+        self.doc.surface_curves = edit.before;
+        let hex = format!("#{:02x}{:02x}{:02x}", color[0], color[1], color[2]);
+        let revision = self.doc.revision();
+        self.run(
+            "surface.curve.set_style",
+            json!({"id": edit.id, "color": hex, "width": width}),
+        );
+        if self.doc.revision() != revision
+            && self.doc.last_command.as_deref() == Some("surface.curve.set_style")
+        {
+            self.status = format!(
+                "surface curve style updated: curve {}, {hex}, {:.1} px",
+                edit.id, width
+            );
+        }
+    }
+
+    /// Surface curve style key at `time`, matched within the shared key-time
+    /// tolerance.
+    fn surface_curve_key_at(&self, time: f32) -> Option<SurfaceCurveKey> {
+        self.doc
+            .surface_curve_animation
+            .keys()
+            .iter()
+            .copied()
+            .find(|key| (key.time - time).abs() < SURFACE_CURVE_KEY_TIME_EPSILON)
+    }
+
+    /// Drop a selected curve key when its time no longer exists in the track.
+    fn prune_curve_key_selection(&mut self) {
+        if self
+            .selected_curve_key
+            .is_some_and(|time| self.surface_curve_key_at(time).is_none())
+        {
+            self.selected_curve_key = None;
+        }
+    }
+
+    /// Load the Animate shelf curve style fields from the playhead when the
+    /// time, keyed track or selected/first curve changes, so manual edits stay
+    /// until they are keyed. With no style keys, the shelf starts from the
+    /// selected curve's own style, else the first curve's own style.
+    fn sync_curve_key_fields(&mut self) {
+        let track = &self.doc.surface_curve_animation;
+        let curve_default = if track.is_empty() {
+            self.selected_curve
+                .and_then(|id| self.doc.surface_curves.get(id))
+                .or_else(|| self.doc.surface_curves.curves().first())
+                .map(|curve| SurfaceCurveStyle {
+                    visible: true,
+                    opacity: 1.0,
+                    color: curve.color,
+                    width: curve.width,
+                })
+                .unwrap_or_default()
+        } else {
+            SurfaceCurveStyle::default()
+        };
+        self.curve_key_draft
+            .sync(self.animation_time, track, curve_default);
+    }
+
+    /// Store the Animate shelf surface curve style fields as a style key at
+    /// the current playhead time.
+    fn set_curve_key(&mut self) {
+        if self.doc.surface_curves.is_empty() {
+            self.status = "there are no surface curves to keyframe".to_string();
+            return;
+        }
+        self.animate_playing = false;
+        let time = self.animation_time;
+        let style = self.curve_key_draft.style;
+        self.run(
+            "surface.curve.set_key",
+            json!({
+                "time": time,
+                "visible": style.visible,
+                "opacity": style.opacity,
+                "color": format!(
+                    "#{:02x}{:02x}{:02x}",
+                    style.color[0], style.color[1], style.color[2]
+                ),
+                "width": style.width,
+            }),
+        );
+        if self.doc.last_command.as_deref() == Some("surface.curve.set_key") {
+            let key_count = self.doc.surface_curve_animation.key_count();
+            self.selected_curve_key = Some(time);
+            self.status = format!(
+                "surface curve key set at {:.2} s ({key_count} {})",
+                time,
+                if key_count == 1 { "key" } else { "keys" }
+            );
+        }
+        self.sync_curve_key_fields();
+    }
+
+    fn remove_curve_key(&mut self) {
+        self.animate_playing = false;
+        self.run(
+            "surface.curve.remove_key",
+            json!({"time": self.animation_time}),
+        );
+        self.sync_curve_key_fields();
+    }
+
+    fn clear_curve_keys(&mut self) {
+        self.animate_playing = false;
+        self.run("surface.curve.clear_keys", json!({}));
+        self.sync_curve_key_fields();
     }
 
     fn remove_selected_bone(&mut self) {
@@ -7375,7 +8245,10 @@ impl App {
         primary: egui::PointerButton,
         pointer: Option<Pos2>,
     ) {
-        if matches!(self.draw_shape, Shape::Arc | Shape::Polyline) {
+        if matches!(
+            self.draw_shape,
+            Shape::Arc | Shape::Bezier | Shape::Polyline
+        ) {
             self.click_draw_ui(ui, rect, response, primary, pointer);
             return;
         }
@@ -7454,8 +8327,8 @@ impl App {
         }
     }
 
-    /// Track a click-by-click draw for an arc or a poly: show the shape so far,
-    /// and run it when the last point lands.
+    /// Track a click-by-click draw for an arc, Bezier curve or poly: show the
+    /// shape so far, and run it when the last point lands.
     fn click_draw_ui(
         &mut self,
         ui: &egui::Ui,
@@ -7512,6 +8385,24 @@ impl App {
             }
             .loop_points()
             .unwrap_or_default(),
+            Shape::Bezier if path.points.len() == 1 => vec![path.points[0], to],
+            Shape::Bezier => {
+                let points = match path.points.as_slice() {
+                    [start, first] => vec![*start, *first, to, to],
+                    [start, first, second] => vec![*start, *first, *second, to],
+                    _ => return,
+                };
+                Draw {
+                    shape: Shape::Bezier,
+                    normal: path.plane.normal,
+                    points,
+                    segments: DRAW_SEGMENTS,
+                    close: false,
+                    separate: false,
+                }
+                .loop_points()
+                .unwrap_or_default()
+            }
             Shape::Polyline => {
                 let mut points = path.points.clone();
                 points.push(to);
@@ -7527,17 +8418,24 @@ impl App {
             .filter_map(|p| screen_of(&self.camera, rect, *p))
             .collect();
         if screen.len() == outline.len() && screen.len() >= 2 {
-            painter.add(egui::Shape::line(screen, egui::Stroke::new(1.5, ink)));
+            let stroke = egui::Stroke::new(1.5, ink);
+            for pair in screen.windows(2) {
+                painter.line_segment([pair[0], pair[1]], stroke);
+            }
         }
     }
 
-    /// One click of an arc or a poly draw.
+    /// One click of an arc, Bezier curve or poly draw.
     fn click_path(&mut self, rect: Rect, pointer: Pos2) {
         let Some(mut path) = self.path.take() else {
             let Some(plane) = self.draw_plane(pointer, rect) else {
                 self.status = "click a face to draw on".to_string();
                 return;
             };
+            if self.draw_shape == Shape::Bezier && plane.face.is_none() {
+                self.status = "click a face to draw a Bezier curve on".to_string();
+                return;
+            }
             let at = self
                 .snap_point(&plane, rect, pointer)
                 .map_or(plane.origin, |s| s.at);
@@ -7550,6 +8448,10 @@ impl App {
             });
             self.status = match self.draw_shape {
                 Shape::Arc => "click the start, then the end of the arc".to_string(),
+                Shape::Bezier => {
+                    "click the first handle, the second handle, then the end of the curve"
+                        .to_string()
+                }
                 _ => "click points; click the first point to close, or press Enter".to_string(),
             };
             return;
@@ -7573,6 +8475,21 @@ impl App {
                     self.path = Some(path);
                 }
             }
+            Shape::Bezier => {
+                if path
+                    .points
+                    .last()
+                    .is_some_and(|last| last.distance(to) <= 1e-5)
+                {
+                    self.path = Some(path);
+                } else if path.points.len() < 3 {
+                    path.points.push(to);
+                    self.path = Some(path);
+                } else {
+                    let points = [path.points[0], path.points[1], path.points[2], to];
+                    self.finish_bezier(&path, points);
+                }
+            }
             Shape::Polyline => {
                 let near_first = self.near_first(&path, rect, pointer);
                 if near_first && path.points.len() >= 3 {
@@ -7589,8 +8506,8 @@ impl App {
     }
 
     /// The snap and point under the pointer for a click path. A poly may cross
-    /// faces, so it uses the face or ground under the pointer; an arc stays on
-    /// its first plane.
+    /// faces, so it uses the face or ground under the pointer; an arc or Bezier
+    /// curve stays on its first plane.
     fn path_target(
         &self,
         shape: Shape,
@@ -7638,7 +8555,45 @@ impl App {
             .is_some_and(|first| first.distance(pointer) <= CLOSE_REACH)
     }
 
-    /// Run a finished arc or poly draw as one command.
+    /// Store a finished Bezier click path as a surface curve on its face,
+    /// without cutting the mesh.
+    fn finish_bezier(&mut self, path: &PathDraw, points: [Vec3; 4]) {
+        let Some(face) = path.plane.face else {
+            self.status = "click a face to draw a Bezier curve on".to_string();
+            return;
+        };
+        let Some(frame) = FaceFrame::of(&self.doc.mesh, face) else {
+            self.status = "the curve face has no plane".to_string();
+            return;
+        };
+        let local: [[f32; 2]; 4] = points.map(|point| {
+            let local = frame.to_local(point);
+            [local.x, local.y]
+        });
+        let before = self.doc.surface_curves.len();
+        self.run(
+            "surface.curve.add",
+            json!({
+                "face": face.raw(),
+                "points": local,
+                "closed": false,
+            }),
+        );
+        if self.doc.surface_curves.len() > before {
+            self.selected_curve = self
+                .doc
+                .surface_curves
+                .curves()
+                .last()
+                .map(|curve| curve.id);
+            self.status = format!(
+                "surface curve added on face {}: edit its width and colour in the Model shelf",
+                face.raw()
+            );
+        }
+    }
+
+    /// Run a finished arc, Bezier curve or poly draw as one command.
     fn run_path_draw(&mut self, path: &PathDraw, points: &[Vec3], close: bool) {
         let origin = path.plane.origin;
         let normal = path.plane.normal;
@@ -8187,6 +9142,7 @@ impl App {
         self.settings_ui(ctx);
         self.reference_ui(ctx);
         self.reference_crop_ui(ctx);
+        self.auto_mesh_ui(ctx);
         #[cfg(not(target_arch = "wasm32"))]
         self.export_ui(ctx);
         #[cfg(not(target_arch = "wasm32"))]
@@ -9794,6 +10750,25 @@ mod interaction_tests {
             .center()
     }
 
+    /// Add a surface curve on the top face for shelf tests and return its id.
+    fn add_test_curve(window: &mut Window) -> u32 {
+        window.app.run(
+            "surface.curve.add",
+            json!({
+                "face": 4,
+                "points": [[-0.3, 0.0], [-0.1, 0.3], [0.1, -0.3], [0.3, 0.0]]
+            }),
+        );
+        window
+            .app
+            .doc
+            .surface_curves
+            .curves()
+            .last()
+            .expect("curve added")
+            .id
+    }
+
     /// Click a DragValue, type a value and commit it with Enter.
     fn type_drag_value(window: &mut Window, label: &str, text: &str) {
         let at = hit_center(window, label);
@@ -10306,6 +11281,24 @@ mod interaction_tests {
             .iter()
             .find(|(name, _)| *name == "Grow hair")
             .expect("the menu item rect")
+            .1
+    }
+
+    /// Open the viewport context menu and return its `Auto-mesh` item rect.
+    fn open_auto_mesh_menu(window: &mut Window) -> Rect {
+        let at = window.app.view_rect.center();
+        window.right_click(at);
+        let texts = window.frame_texts(Vec::new());
+        assert!(
+            texts.iter().any(|text| text == "Auto-mesh"),
+            "the Auto-mesh menu item is missing: {texts:?}"
+        );
+        window
+            .app
+            .hits
+            .iter()
+            .find(|(name, _)| *name == "Auto-mesh")
+            .expect("the Auto-mesh menu item rect")
             .1
     }
 
@@ -11834,6 +12827,12 @@ mod interaction_tests {
             window.app.doc.last_command.as_deref(),
             Some("mesh.generate")
         );
+        assert_eq!(
+            window.app.pick_mode,
+            MeshMode::Object,
+            "generating an object selects it in Object mode"
+        );
+        assert_eq!(window.app.doc.selection.mode, MeshMode::Object);
         assert!(window.app.doc.hair.is_empty());
         assert!(
             !window.app.doc.selection.faces.is_empty(),
@@ -11975,6 +12974,67 @@ mod interaction_tests {
         assert_eq!(window.app.doc.mesh.face_count(), 6);
         assert_eq!(window.app.doc.paint.mode(), simp_core::PaintMode::Unset);
         assert!(!window.app.doc.paint.is_active());
+    }
+
+    #[test]
+    fn generator_panel_generates_with_new_pattern() {
+        let mut window = Window::with_cube();
+        window.app.show_panel = true;
+        window.frame(Vec::new());
+        window.click(hit_center(&window, "Generator category"));
+        window.frame(Vec::new());
+        window.click(hit_center(&window, "platforms"));
+        window.frame(Vec::new());
+        assert_eq!(window.app.generator.kind(), "platform");
+        window.click(hit_center(&window, "Generator paint"));
+        window.frame(Vec::new());
+        assert!(window.app.generator.paint_enabled);
+        assert_eq!(window.app.generator.paint_mode, simp_core::PaintMode::Pixel);
+        window.click(hit_center(&window, "Generator pattern"));
+        window.frame(Vec::new());
+        for pattern in ["checker", "stripes", "spots"] {
+            assert!(
+                window.app.hits.iter().any(|(name, _)| *name == pattern),
+                "missing pattern option {pattern}"
+            );
+        }
+        window.click(hit_center(&window, "checker"));
+        window.frame(Vec::new());
+        assert_eq!(
+            window.app.generator.paint_pattern,
+            simp_core::generate::GeneratorPattern::Checker
+        );
+        let depth = window.depth();
+        window.click(hit_center(&window, "Generate"));
+        window.frame(Vec::new());
+        assert_eq!(
+            window.depth(),
+            depth + 1,
+            "painted Generate is one undo step"
+        );
+        assert_eq!(
+            window.app.doc.last_command.as_deref(),
+            Some("mesh.generate")
+        );
+        assert!(
+            window.app.status.contains("generated platform"),
+            "{}",
+            window.app.status
+        );
+        assert!(window.app.doc.paint.is_active());
+        assert_eq!(window.app.doc.paint.mode(), simp_core::PaintMode::Pixel);
+        let composite = window.app.doc.paint.composite(simp_core::Channel::Base);
+        let spec = simp_core::generate::paint_spec("platform");
+        for (slot, label) in [(0, "primary"), (1, "secondary")] {
+            let rgb = spec.default_colors()[slot];
+            assert!(
+                composite
+                    .as_chunks::<4>()
+                    .0
+                    .contains(&[rgb[0], rgb[1], rgb[2], 255]),
+                "checker paint uses the {label} colour"
+            );
+        }
     }
 
     #[test]
@@ -14431,7 +15491,7 @@ mod interaction_tests {
             Rect::NOTHING,
             "other tools have no branch panel"
         );
-        for label in ["Line", "Rect", "Circle", "Arc", "Poly"] {
+        for label in ["Line", "Rect", "Circle", "Arc", "Bezier", "Poly"] {
             assert!(
                 !window.app.hits.iter().any(|(name, _)| *name == label),
                 "{label} is not on the base shelf"
@@ -14480,7 +15540,7 @@ mod interaction_tests {
             "the base rail stays left of its branch panel: {rail_draw:?} vs {branch:?}"
         );
         let mut options = Vec::new();
-        for label in ["Line", "Rect", "Circle", "Arc", "Poly"] {
+        for label in ["Line", "Rect", "Circle", "Arc", "Bezier", "Poly"] {
             let rect = window
                 .app
                 .hits
@@ -14559,7 +15619,7 @@ mod interaction_tests {
             Rect::NOTHING,
             "the branch panel closes for a tool without branch options"
         );
-        for label in ["Line", "Rect", "Circle", "Arc", "Poly"] {
+        for label in ["Line", "Rect", "Circle", "Arc", "Bezier", "Poly"] {
             assert!(
                 !window.app.hits.iter().any(|(name, _)| *name == label),
                 "{label} is hidden with the branch panel"
@@ -14583,7 +15643,7 @@ mod interaction_tests {
                 && branch.max.y <= screen.max.y,
             "the branch panel fits at 720x480: {branch:?} in {screen:?}"
         );
-        for label in ["Line", "Rect", "Circle", "Arc", "Poly"] {
+        for label in ["Line", "Rect", "Circle", "Arc", "Bezier", "Poly"] {
             let rect = small
                 .app
                 .hits
@@ -16865,6 +17925,253 @@ mod interaction_tests {
     }
 
     #[test]
+    fn adding_an_object_switches_the_selection_mode_to_object() {
+        let mut empty =
+            Window::new_at_with_settings(Vec2::new(1280.0, 800.0), Settings::default(), None);
+        empty.frame(Vec::new());
+        empty.click(hit_center(&empty, "Start Cube"));
+        assert_eq!(empty.app.pick_mode, MeshMode::Object);
+        assert_eq!(empty.app.doc.selection.mode, MeshMode::Object);
+
+        let mut window = Window::with_cube();
+        window.frame(Vec::new());
+        let shelf = window.app.shelf_rect;
+        let cube = window
+            .app
+            .hits
+            .iter()
+            .find(|(name, rect)| *name == "cube" && shelf.contains(rect.center()))
+            .expect("the Model shelf cube button")
+            .1
+            .center();
+        window.click(cube);
+        assert_eq!(window.app.pick_mode, MeshMode::Object);
+        assert_eq!(window.app.doc.selection.mode, MeshMode::Object);
+    }
+
+    #[test]
+    fn auto_mesh_context_menu_requires_two_pieces_and_shows_why() {
+        let mut window = Window::with_cube();
+        window.app.doc.selection = Selection::default();
+        window.frame(Vec::new());
+        let item = open_auto_mesh_menu(&mut window);
+        let texts = hover_texts(&mut window, item.center());
+        assert!(
+            texts
+                .iter()
+                .any(|t| t.contains("Select at least two separate pieces")),
+            "the disabled Auto-mesh item must explain what to do first: {texts:?}"
+        );
+        let depth = window.depth();
+        window.click(item.center());
+        assert!(window.app.auto_mesh.is_none());
+        assert_eq!(window.depth(), depth);
+    }
+
+    #[test]
+    fn auto_mesh_dialog_previews_updates_and_applies_as_one_undo_step() {
+        let mut window = Window::with_cube();
+        window
+            .app
+            .run("mesh.append_primitive", json!({"primitive": "cube"}));
+        window.app.run("select.all", json!({"mode": "object"}));
+        window.app.frame_view();
+        window.frame(Vec::new());
+        assert_eq!(window.app.pieces(), 2);
+        let depth = window.depth();
+        let original = window.app.doc.mesh.clone();
+
+        let item = open_auto_mesh_menu(&mut window);
+        window.click(item.center());
+        window.frame(Vec::new());
+        assert!(window.app.auto_mesh.is_some(), "the dialog opens");
+        assert_eq!(window.app.doc.mesh, original, "preview keeps the document");
+        assert_eq!(window.depth(), depth, "preview adds no undo step");
+        for label in [
+            "Bridge distance",
+            "Smooth joins",
+            "Smoothing iterations",
+            "Tris",
+            "Quads",
+            "Apply Auto-mesh",
+            "Cancel",
+        ] {
+            assert!(
+                window.app.hits.iter().any(|(name, _)| *name == label),
+                "missing Auto-mesh control {label}"
+            );
+        }
+        {
+            let dialog = window.app.auto_mesh.as_ref().expect("dialog");
+            match &dialog.preview {
+                AutoMeshPreview::Ready {
+                    pieces,
+                    bridges,
+                    mesh,
+                    ..
+                } => {
+                    assert_eq!(*pieces, 2);
+                    assert_eq!(*bridges, 1);
+                    assert_eq!(
+                        mesh.face_parts().iter().collect::<BTreeSet<_>>().len(),
+                        1,
+                        "the preview mesh is one connected shape"
+                    );
+                }
+                AutoMeshPreview::Refused { error } => panic!("preview refused: {error}"),
+            }
+            assert!(window.app.status.contains("auto-mesh preview"));
+        }
+
+        // Poly type and smoothing controls rebuild the live preview.
+        window.click(hit_center(&window, "Tris"));
+        window.frame(Vec::new());
+        {
+            let dialog = window.app.auto_mesh.as_ref().expect("dialog");
+            assert_eq!(dialog.poly, AutoMeshPoly::Tris);
+            let AutoMeshPreview::Ready { mesh, .. } = &dialog.preview else {
+                panic!("tris preview refused");
+            };
+            assert!(
+                (0..mesh.face_count()).all(|face| mesh.face_degree(FaceId::new(face as u32)) == 3),
+                "the tris preview triangulates the merged shape"
+            );
+        }
+        window.click(hit_center(&window, "Smooth joins"));
+        window.frame(Vec::new());
+        assert!(
+            !window.app.auto_mesh.as_ref().expect("dialog").smooth,
+            "the smoothing checkbox updates the dialog"
+        );
+
+        // A bridge distance below the gap refuses the preview and disables Apply.
+        if let Some(dialog) = window.app.auto_mesh.as_mut() {
+            dialog.bridge_distance = 0.01;
+        }
+        window.app.update_auto_mesh_preview();
+        window.frame(Vec::new());
+        let refused = matches!(
+            window.app.auto_mesh.as_ref().expect("dialog").preview,
+            AutoMeshPreview::Refused { .. }
+        );
+        assert!(refused, "a tiny bridge distance refuses the preview");
+        window.click(hit_center(&window, "Apply Auto-mesh"));
+        assert!(
+            window.app.auto_mesh.is_some(),
+            "disabled Apply keeps the dialog"
+        );
+        assert_eq!(window.app.doc.mesh, original);
+
+        if let Some(dialog) = window.app.auto_mesh.as_mut() {
+            dialog.bridge_distance = AUTO_MESH_BRIDGE_DISTANCE_DEFAULT;
+        }
+        window.app.update_auto_mesh_preview();
+        window.frame(Vec::new());
+        window.click(hit_center(&window, "Apply Auto-mesh"));
+        assert!(window.app.auto_mesh.is_none(), "Apply closes the dialog");
+        assert_eq!(window.depth(), depth + 1, "Apply is one undo step");
+        assert_eq!(
+            window
+                .app
+                .doc
+                .mesh
+                .face_parts()
+                .iter()
+                .collect::<BTreeSet<_>>()
+                .len(),
+            1,
+            "Apply merges the selected pieces"
+        );
+        assert_eq!(window.app.doc.selection.mode, MeshMode::Object);
+        assert_eq!(
+            window.app.doc.selection.faces.len(),
+            window.app.doc.mesh.face_count()
+        );
+        assert!(simp_tools::check_document(&window.app.doc).ok);
+        assert!(
+            window.app.status.contains("auto-mesh done"),
+            "{}",
+            window.app.status
+        );
+
+        window.app.run("edit.undo", json!({}));
+        assert_eq!(window.app.doc.mesh, original, "undo restores both pieces");
+    }
+
+    #[test]
+    fn auto_mesh_preview_shows_instead_of_the_paint_mesh() {
+        let mut window =
+            Window::new_at_with_settings(Vec2::new(1280.0, 2400.0), Settings::default(), None);
+        window
+            .app
+            .run("mesh.add_primitive", json!({"primitive": "cube"}));
+        window.app.run(
+            "mesh.append_primitive",
+            json!({"primitive": "cube", "size": 1.0}),
+        );
+        window.app.show_panel = true;
+        window.app.paint.resolution = 64;
+        window.app.request_mode(Mode::Paint);
+        window.frame(Vec::new());
+        window.frame(Vec::new());
+        window.click(hit_center(&window, "Paint mode Vector"));
+        window.frame(Vec::new());
+        window.click(hit_center(&window, "Paint unwrap"));
+        window.frame(Vec::new());
+        assert!(window.app.paint_ready());
+        window.app.run("select.all", json!({"mode": "object"}));
+        assert!(window.app.pieces() >= 2);
+        let paint_builds = window.app.paint_uv_builds;
+        window.app.open_auto_mesh_dialog();
+        assert!(window.app.auto_mesh.is_some());
+        assert_eq!(
+            window.app.paint_uv_builds, paint_builds,
+            "the preview mesh replaces the paint mesh while the dialog is open"
+        );
+        assert!(window.app.clear_auto_mesh_preview());
+        assert!(
+            window.app.paint_uv_builds > paint_builds,
+            "closing the preview returns to the paint mesh"
+        );
+    }
+
+    #[test]
+    fn auto_mesh_dialog_cancel_leaves_the_document_unchanged() {
+        let mut window = Window::with_cube();
+        window
+            .app
+            .run("mesh.append_primitive", json!({"primitive": "cube"}));
+        window.app.run("select.all", json!({"mode": "object"}));
+        window.app.frame_view();
+        window.frame(Vec::new());
+        let depth = window.depth();
+        let original = window.app.doc.mesh.clone();
+        let item = open_auto_mesh_menu(&mut window);
+        window.click(item.center());
+        window.frame(Vec::new());
+        assert!(window.app.auto_mesh.is_some());
+        window.click(hit_center(&window, "Cancel"));
+        assert!(window.app.auto_mesh.is_none());
+        assert_eq!(window.app.doc.mesh, original);
+        assert_eq!(window.depth(), depth);
+        assert!(
+            window.app.status.contains("cancelled"),
+            "{}",
+            window.app.status
+        );
+
+        let item = open_auto_mesh_menu(&mut window);
+        window.click(item.center());
+        window.frame(Vec::new());
+        assert!(window.app.auto_mesh.is_some());
+        window.frame(vec![key(egui::Key::Escape)]);
+        window.frame(Vec::new());
+        assert!(window.app.auto_mesh.is_none(), "Escape closes the dialog");
+        assert_eq!(window.app.doc.mesh, original);
+        assert_eq!(window.depth(), depth);
+    }
+
+    #[test]
     fn menu_hints_stay_on_screen_and_off_the_open_menu() {
         let check = |rects: &[(String, Rect)], word: &str, item: Rect, screen: Rect| {
             let (_, hint) = rects
@@ -17103,6 +18410,7 @@ mod interaction_tests {
         for (label, shape) in [
             ("Line", Shape::Line),
             ("Arc", Shape::Arc),
+            ("Bezier", Shape::Bezier),
             ("Poly", Shape::Polyline),
         ] {
             let button = window
@@ -17616,6 +18924,1537 @@ mod interaction_tests {
         assert_eq!(mesh.boundary_edges().len(), 0, "the body stays closed");
         assert!(simp_core::mesh::validate::check(mesh).is_ok());
         assert_eq!(window.app.doc.history.depth(), 2, "cube then one draw");
+    }
+
+    #[test]
+    fn a_bezier_draw_takes_four_clicks_and_stores_a_surface_curve() {
+        let mut window = Window::with_cube();
+        window.app.tool = Tool::Draw;
+        window.app.draw_shape = Shape::Bezier;
+        window.frame(Vec::new());
+
+        // Click just inside the two opposite top edges so inference snaps the
+        // ends onto the edges; the two handles stay inside the top face.
+        let middle = window.screen(Vec3::new(0.0, 0.5, 0.0));
+        let start = nudge(window.screen(Vec3::new(-0.5, 0.5, 0.0)), middle, 4.0);
+        let end = nudge(window.screen(Vec3::new(0.5, 0.5, 0.0)), middle, 4.0);
+        let first = window.screen(Vec3::new(-0.2, 0.5, -0.3));
+        let second = window.screen(Vec3::new(0.2, 0.5, 0.3));
+        window.click(start);
+        assert_eq!(window.app.path.as_ref().map(|p| p.points.len()), Some(1));
+        window.frame(vec![egui::Event::PointerMoved(first)]);
+        let snapped = window.screen(Vec3::new(-0.5, 0.5, 0.0));
+        assert!(
+            window.segments.iter().any(|(a, b, stroke)| {
+                *stroke == egui::Stroke::new(1.5, DRAW_INK)
+                    && ((*a - snapped).length() < 1.0 && (*b - first).length() < 1.0
+                        || (*a - first).length() < 1.0 && (*b - snapped).length() < 1.0)
+            }),
+            "the first click shows a start-to-pointer preview line"
+        );
+        window.click(first);
+        assert_eq!(window.app.path.as_ref().map(|p| p.points.len()), Some(2));
+        window.click(second);
+        assert_eq!(window.app.path.as_ref().map(|p| p.points.len()), Some(3));
+        window.click(end);
+        assert!(window.app.path.is_none(), "the draw finished");
+        assert!(
+            window.app.status.contains("surface curve added"),
+            "{}",
+            window.app.status
+        );
+
+        let mesh = &window.app.doc.mesh;
+        assert_eq!(
+            mesh.face_count(),
+            6,
+            "the curve does not split the top face"
+        );
+        assert_eq!(mesh.boundary_edges().len(), 0, "the body stays closed");
+        assert!(simp_core::mesh::validate::check(mesh).is_ok());
+        assert_eq!(window.app.doc.surface_curves.len(), 1);
+        let curve = &window.app.doc.surface_curves.curves()[0];
+        assert_eq!(curve.face, top_face());
+        assert!(
+            curve.points.iter().flatten().all(|value| value.is_finite()),
+            "the curve stores finite face-local points"
+        );
+        assert_eq!(window.app.selected_curve, Some(curve.id));
+        window.frame(Vec::new());
+        assert!(
+            window.circles.iter().any(|(_, radius, fill, _)| {
+                (*radius - 3.0).abs() < 1e-6 && *fill == CURVE_SELECTED
+            }),
+            "the viewport overlay marks the picked curve with white endpoint handles"
+        );
+        assert!(
+            window.segments.iter().any(|(_, _, stroke)| *stroke
+                == egui::Stroke::new(
+                    simp_core::DEFAULT_SURFACE_CURVE_WIDTH,
+                    Color32::from_rgb(
+                        simp_core::DEFAULT_SURFACE_CURVE_COLOR[0],
+                        simp_core::DEFAULT_SURFACE_CURVE_COLOR[1],
+                        simp_core::DEFAULT_SURFACE_CURVE_COLOR[2],
+                    )
+                )),
+            "the viewport overlay previews the picked curve's own style"
+        );
+        assert_eq!(window.app.doc.history.depth(), 2, "cube then one curve");
+    }
+
+    #[test]
+    fn a_surface_curve_is_drawn_picked_and_removed_without_changing_the_mesh() {
+        let mut window = Window::with_cube();
+        window.app.run(
+            "surface.curve.add",
+            json!({
+                "face": 4,
+                "points": [[-0.3, 0.0], [-0.1, 0.3], [0.1, -0.3], [0.3, 0.0]]
+            }),
+        );
+        let id = window.app.doc.surface_curves.curves()[0].id;
+        window.frame(Vec::new());
+        assert!(
+            window
+                .segments
+                .iter()
+                .any(|(_, _, stroke)| *stroke == egui::Stroke::new(2.0, CURVE_INK)),
+            "the viewport overlay draws the curve"
+        );
+        let depth = window.depth();
+        window.click(window.screen(Vec3::new(0.0, 0.5, 0.0)));
+        assert_eq!(window.app.selected_curve, Some(id));
+        assert!(
+            window.app.status.contains("Model shelf"),
+            "{}",
+            window.app.status
+        );
+        window.frame(vec![key(egui::Key::Delete)]);
+        assert!(window.app.doc.surface_curves.is_empty());
+        assert_eq!(window.app.selected_curve, None);
+        assert_eq!(window.app.doc.mesh.face_count(), 6, "the mesh is unchanged");
+        assert_eq!(
+            window.depth(),
+            depth + 1,
+            "removing a curve is one undo step"
+        );
+    }
+
+    #[test]
+    fn model_shelf_edits_the_picked_surface_curve_style() {
+        let mut window = Window::with_cube();
+        window.app.run(
+            "surface.curve.add",
+            json!({
+                "face": 4,
+                "points": [[-0.3, 0.0], [-0.1, 0.3], [0.1, -0.3], [0.3, 0.0]],
+                "color": "#102030",
+                "width": 9.5
+            }),
+        );
+        let first = window.app.doc.surface_curves.curves()[0].id;
+        let in_shelf = |window: &Window, label: &str| {
+            let shelf = window.app.shelf_rect;
+            window
+                .app
+                .hits
+                .iter()
+                .any(|(name, rect)| *name == label && shelf.contains(rect.center()))
+        };
+        window.frame(Vec::new());
+        assert!(
+            !in_shelf(&window, "Curve width") && !in_shelf(&window, "Curve colour"),
+            "curve style controls stay hidden until a curve is picked"
+        );
+
+        window.click(window.screen(Vec3::new(0.0, 0.5, 0.0)));
+        assert_eq!(window.app.selected_curve, Some(first));
+        assert!(
+            window.app.status.contains("Model shelf"),
+            "{}",
+            window.app.status
+        );
+        window.frame(Vec::new());
+        for label in ["Curve width", "Curve colour"] {
+            assert!(
+                in_shelf(&window, label),
+                "{label} is missing from the Model shelf"
+            );
+        }
+
+        window.app.run(
+            "surface.curve.add",
+            json!({
+                "face": 4,
+                "points": [[-0.3, 0.1], [-0.1, 0.35], [0.1, -0.35], [0.3, 0.1]]
+            }),
+        );
+        let second = window.app.doc.surface_curves.curves()[1].id;
+        let style = |window: &Window, id: u32| {
+            let curve = window
+                .app
+                .doc
+                .surface_curves
+                .get(id)
+                .expect("surface curve");
+            (curve.color, curve.width)
+        };
+        window.frame(Vec::new());
+        assert_eq!(window.app.selected_curve, Some(first));
+
+        let depth = window.depth();
+        type_drag_value(&mut window, "Curve width", "12.5");
+        let (color, width) = style(&window, first);
+        assert!((width - 12.5).abs() < 1e-3, "the shelf sets curve width");
+        assert_eq!(color, [16, 32, 48], "width keeps the curve colour");
+        assert_eq!(
+            style(&window, second).1,
+            4.0,
+            "other curves keep their own style"
+        );
+        assert_eq!(window.depth(), depth + 1, "one width edit is one undo step");
+        assert_eq!(
+            window.app.doc.last_command.as_deref(),
+            Some("surface.curve.set_style")
+        );
+        assert!(
+            window.app.status.contains("surface curve style updated"),
+            "{}",
+            window.app.status
+        );
+        window.frame(Vec::new());
+        assert!(
+            window
+                .segments
+                .iter()
+                .any(|(_, _, stroke)| *stroke
+                    == egui::Stroke::new(12.5, Color32::from_rgb(16, 32, 48))),
+            "the picked curve previews its edited own colour and width"
+        );
+        assert!(
+            window.circles.iter().any(|(_, radius, fill, _)| {
+                (*radius - 3.0).abs() < 1e-6 && *fill == CURVE_SELECTED
+            }),
+            "the picked curve keeps its white endpoint handles"
+        );
+
+        window.app.run("edit.undo", json!({}));
+        assert!(
+            (style(&window, first).1 - 9.5).abs() < 1e-3,
+            "undo restores the old width"
+        );
+        assert_eq!(
+            window.depth(),
+            depth,
+            "undo returns to the history before the style edit"
+        );
+
+        // A multi-frame width drag previews each frame and commits once.
+        window.frame(Vec::new());
+        let depth = window.depth();
+        let at = hit_center(&window, "Curve width");
+        window.drag(at, at + Vec2::new(120.0, 0.0));
+        let dragged_width = style(&window, first).1;
+        assert!(
+            (dragged_width - 9.5).abs() > 0.5,
+            "dragging the width field changes the curve width"
+        );
+        assert_eq!(
+            window.depth(),
+            depth + 1,
+            "the whole width drag is one undo step"
+        );
+        assert_eq!(
+            window.app.doc.last_command.as_deref(),
+            Some("surface.curve.set_style")
+        );
+        assert!(window.app.curve_style_edit.is_none());
+        assert_eq!(
+            style(&window, second).1,
+            4.0,
+            "the drag leaves other curves unchanged"
+        );
+        window.app.run("edit.undo", json!({}));
+        assert!(
+            (style(&window, first).1 - 9.5).abs() < 1e-3,
+            "undo restores the width from before the drag"
+        );
+        window.app.run("edit.redo", json!({}));
+        assert!(
+            (style(&window, first).1 - dragged_width).abs() < 1e-3,
+            "redo restores the dragged width"
+        );
+        window.app.run("edit.undo", json!({}));
+        assert_eq!(window.depth(), depth, "undo steps back to before the drag");
+
+        // Several picker edits in one open popup preview live, then commit as
+        // one undo step when the popup closes.
+        window.frame(Vec::new());
+        let depth = window.depth();
+        window.click(hit_center(&window, "Curve colour"));
+        let rects = window.frame_text_rects(Vec::new());
+        let red = rects
+            .iter()
+            .find(|(text, _)| text == "16")
+            .expect("the colour picker shows the red channel")
+            .1
+            .center();
+        window.click(red);
+        window.frame(Vec::new());
+        window.frame(vec![egui::Event::Text("200".to_string())]);
+        window.frame(vec![key(egui::Key::Enter)]);
+        let rects = window.frame_text_rects(Vec::new());
+        let green = rects
+            .iter()
+            .find(|(text, _)| text == "32")
+            .expect("the colour picker still shows the green channel")
+            .1
+            .center();
+        window.click(green);
+        window.frame(Vec::new());
+        window.frame(vec![egui::Event::Text("64".to_string())]);
+        window.frame(vec![key(egui::Key::Enter)]);
+        window.frame(Vec::new());
+        assert_eq!(
+            style(&window, first).0,
+            [200, 64, 48],
+            "the colour picker previews the picked colour live"
+        );
+        assert_eq!(
+            window.depth(),
+            depth,
+            "the open picker has not recorded an undo step yet"
+        );
+        window.frame(vec![key(egui::Key::Escape)]);
+        window.frame(Vec::new());
+        let (color, width) = style(&window, first);
+        assert_eq!(
+            color,
+            [200, 64, 48],
+            "closing the picker keeps the curve colour"
+        );
+        assert!((width - 9.5).abs() < 1e-3, "colour keeps the curve width");
+        assert_eq!(
+            style(&window, second).0,
+            [255, 55, 70],
+            "the colour picker leaves other curves unchanged"
+        );
+        assert_eq!(
+            window.depth(),
+            depth + 1,
+            "the whole colour picker session is one undo step"
+        );
+        assert_eq!(
+            window.app.doc.last_command.as_deref(),
+            Some("surface.curve.set_style")
+        );
+        assert!(
+            window.app.status.contains("#c84030"),
+            "{}",
+            window.app.status
+        );
+        window.frame(Vec::new());
+        assert!(
+            window
+                .segments
+                .iter()
+                .any(|(_, _, stroke)| *stroke
+                    == egui::Stroke::new(9.5, Color32::from_rgb(200, 64, 48))),
+            "the picked curve previews the picked colour"
+        );
+        window.app.run("edit.undo", json!({}));
+        assert_eq!(
+            style(&window, first).0,
+            [16, 32, 48],
+            "undo restores the old colour"
+        );
+
+        // Moving the live edit to another curve commits the first; cancel
+        // restores only the live second curve.
+        let depth = window.depth();
+        window
+            .app
+            .edit_picked_curve_style(first, [1, 2, 3], 5.0, false);
+        window
+            .app
+            .edit_picked_curve_style(second, [4, 5, 6], 6.0, false);
+        assert_eq!(style(&window, first).0, [1, 2, 3]);
+        assert_eq!(style(&window, second).0, [4, 5, 6]);
+        assert_eq!(
+            window.depth(),
+            depth + 1,
+            "moving the edit commits the first curve"
+        );
+        window.app.cancel_pointer_edit();
+        assert_eq!(
+            style(&window, first).0,
+            [1, 2, 3],
+            "cancel keeps the committed first curve"
+        );
+        assert_eq!(
+            style(&window, second).0,
+            [255, 55, 70],
+            "cancel restores the second curve's style"
+        );
+        assert_eq!(window.depth(), depth + 1);
+    }
+
+    #[test]
+    fn model_curve_style_controls_fit_small_shelves() {
+        for size in [Vec2::new(720.0, 480.0), Vec2::new(390.0, 844.0)] {
+            let mut window = Window::with_cube_at(size);
+            let id = add_test_curve(&mut window);
+            window.app.selected_curve = Some(id);
+            window.frame(Vec::new());
+            let shelf = window.app.shelf_rect;
+            let screen = Rect::from_min_size(Pos2::ZERO, size);
+            for label in ["Curve width", "Curve colour"] {
+                let rect = window
+                    .app
+                    .hits
+                    .iter()
+                    .find(|(name, _)| *name == label)
+                    .unwrap_or_else(|| panic!("{label} is missing at {size:?}"))
+                    .1;
+                assert!(
+                    shelf.contains(rect.center())
+                        && screen.contains(rect.min)
+                        && screen.contains(rect.max),
+                    "{label} at {rect:?} sits outside the shelf at {size:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn push_pull_and_bevel_preview_refuse_while_surface_curves_exist() {
+        let mut window = Window::with_cube();
+        window.app.run(
+            "surface.curve.add",
+            json!({
+                "face": 4,
+                "points": [[-0.3, 0.0], [-0.1, 0.3], [0.1, -0.3], [0.3, 0.0]]
+            }),
+        );
+        window.frame(Vec::new());
+        let rect = window.app.view_rect;
+        let pointer = window.screen(Vec3::new(0.0, 0.5, 0.0));
+        window.app.start_push_pull(rect, pointer);
+        assert!(window.app.push_drag.is_none());
+        assert!(window.app.status.contains("bake"), "{}", window.app.status);
+        window.app.doc.selection.edges.insert(EdgeId::new(0));
+        window.app.update_bevel_preview();
+        assert!(window.app.status.contains("bake"), "{}", window.app.status);
+        assert!(matches!(
+            window.app.bevel_preview,
+            Some(BevelPreview::Refused { .. })
+        ));
+        assert_eq!(window.app.doc.mesh.face_count(), 6);
+    }
+
+    #[test]
+    fn baking_surface_curves_from_the_shelf_releases_push_pull_and_bevel() {
+        let mut window = Window::with_cube();
+        window.app.run(
+            "surface.curve.add",
+            json!({
+                "face": 4,
+                "points": [[-0.5, 0.0], [-0.2, 0.35], [0.2, -0.35], [0.5, 0.0]]
+            }),
+        );
+        window.frame(Vec::new());
+        let bake = window
+            .app
+            .hits
+            .iter()
+            .find(|(name, _)| *name == "Bake curves")
+            .expect("the Bake curves shelf button")
+            .1;
+        window.click(bake.center());
+        assert!(
+            window.app.doc.surface_curves.is_empty(),
+            "the shelf button bakes the curves"
+        );
+        assert_eq!(
+            window.app.doc.mesh.face_count(),
+            7,
+            "the curve splits the top face"
+        );
+        assert!(window.app.status.contains("baked"), "{}", window.app.status);
+        assert_eq!(window.app.doc.mesh.boundary_edges().len(), 0);
+        assert!(simp_core::mesh::validate::check(&window.app.doc.mesh).is_ok());
+
+        // Push/pull now starts on the baked mesh.
+        let rect = window.app.view_rect;
+        let pointer = window.screen(Vec3::new(0.0, 0.5, 0.35));
+        window.frame(Vec::new());
+        window.app.start_push_pull(rect, pointer);
+        assert!(
+            window.app.push_drag.is_some(),
+            "push/pull starts after baking: {}",
+            window.app.status
+        );
+        window.app.push_drag = None;
+
+        // Bevel preview now builds.
+        window.app.doc.selection.edges.insert(EdgeId::new(0));
+        window.app.update_bevel_preview();
+        assert!(matches!(
+            window.app.bevel_preview,
+            Some(BevelPreview::Ready { .. })
+        ));
+    }
+
+    #[test]
+    fn surface_curve_style_keys_preview_in_animate_mode() {
+        let mut window = Window::with_cube();
+        window.app.run(
+            "surface.curve.add",
+            json!({
+                "face": 4,
+                "points": [[-0.3, 0.0], [-0.1, 0.3], [0.1, -0.3], [0.3, 0.0]]
+            }),
+        );
+        window.app.run(
+            "surface.curve.set_key",
+            json!({"time": 0.0, "visible": false}),
+        );
+        window.app.run(
+            "surface.curve.set_key",
+            json!({
+                "time": 1.0,
+                "visible": true,
+                "opacity": 0.5,
+                "color": "#00ff00",
+                "width": 4.0
+            }),
+        );
+        window.app.set_mode(Mode::Animate);
+        let expected = egui::Stroke::new(4.0, Color32::from_rgba_unmultiplied(0, 255, 0, 128));
+        window.app.animation_time = 0.0;
+        window.frame(Vec::new());
+        assert!(
+            !window
+                .segments
+                .iter()
+                .any(|(_, _, stroke)| *stroke == expected),
+            "the hidden curve is not drawn before its visible key"
+        );
+        window.app.animation_time = 1.0;
+        window.frame(Vec::new());
+        assert!(
+            window
+                .segments
+                .iter()
+                .any(|(_, _, stroke)| *stroke == expected),
+            "Animate mode draws the sampled colour, opacity and width"
+        );
+    }
+
+    #[test]
+    fn surface_curves_preview_their_own_styles_in_animate_mode_without_keys() {
+        let mut window = Window::with_cube();
+        window.app.run(
+            "surface.curve.add",
+            json!({
+                "face": 4,
+                "points": [[-0.3, 0.1], [-0.1, 0.35], [0.1, -0.35], [0.3, 0.1]],
+                "color": "#00ff00",
+                "width": 2.5
+            }),
+        );
+        window.app.run(
+            "surface.curve.add",
+            json!({
+                "face": 4,
+                "points": [[-0.3, -0.1], [-0.1, 0.3], [0.1, -0.3], [0.3, -0.1]],
+                "color": "#123456",
+                "width": 7.0
+            }),
+        );
+        window.app.set_mode(Mode::Animate);
+        window.frame(Vec::new());
+        for expected in [
+            egui::Stroke::new(2.5, Color32::from_rgb(0, 255, 0)),
+            egui::Stroke::new(7.0, Color32::from_rgb(0x12, 0x34, 0x56)),
+        ] {
+            assert!(
+                window
+                    .segments
+                    .iter()
+                    .any(|(_, _, stroke)| *stroke == expected),
+                "Animate mode previews each curve's own colour and width: {expected:?}"
+            );
+        }
+        // With no style keys, the shelf draft starts from the first curve's own
+        // style and follows the picked curve.
+        assert_eq!(window.app.curve_key_draft.style.color, [0, 255, 0]);
+        assert!((window.app.curve_key_draft.style.width - 2.5).abs() < 1e-6);
+        let second = window.app.doc.surface_curves.curves()[1].id;
+        window.app.selected_curve = Some(second);
+        window.frame(Vec::new());
+        assert_eq!(window.app.curve_key_draft.style.color, [0x12, 0x34, 0x56]);
+        assert!((window.app.curve_key_draft.style.width - 7.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn shot_draws_each_surface_curve_with_its_own_color_and_width() {
+        let mut doc = Document::default();
+        simp_tools::run(
+            &mut doc,
+            "mesh.add_primitive",
+            &json!({"primitive": "cube"}),
+        )
+        .unwrap();
+        simp_tools::run(
+            &mut doc,
+            "surface.curve.add",
+            &json!({
+                "face": 4,
+                "points": [[-0.35, 0.18], [-0.25, 0.18], [-0.15, 0.18], [-0.05, 0.18]],
+                "color": "#ff0000",
+                "width": 2.0
+            }),
+        )
+        .unwrap();
+        simp_tools::run(
+            &mut doc,
+            "surface.curve.add",
+            &json!({
+                "face": 4,
+                "points": [[-0.35, -0.18], [-0.25, -0.18], [-0.15, -0.18], [-0.05, -0.18]],
+                "color": "#00ff00",
+                "width": 8.0
+            }),
+        )
+        .unwrap();
+        let mesh = doc.mesh.clone();
+        let triangles = mesh.to_triangles();
+        let camera = OrbitCamera {
+            target: Vec3::ZERO,
+            distance: 3.0,
+            yaw: 0.0,
+            pitch: 1.4,
+            ..OrbitCamera::default()
+        };
+        let size = [640u32, 400u32];
+        let draw = |doc: &Document| {
+            let mut pixels = vec![0u8; (size[0] * size[1] * 4) as usize];
+            for pixel in pixels.as_chunks_mut::<4>().0 {
+                pixel.copy_from_slice(&[24, 24, 24, 255]);
+            }
+            draw_shot_surface_curves(
+                &mut pixels,
+                ShotCurvePass {
+                    doc,
+                    mesh: &mesh,
+                    visible: None,
+                    camera: &camera,
+                    triangles: &triangles,
+                    size,
+                    time: 0.0,
+                },
+            );
+            pixels
+        };
+        fn count(pixels: &[u8], test: impl Fn(u8, u8, u8) -> bool) -> usize {
+            pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|pixel| test(pixel[0], pixel[1], pixel[2]))
+                .count()
+        }
+        let pixels = draw(&doc);
+        let red = count(&pixels, |r, g, b| r > 180 && g < 100 && b < 100);
+        let green = count(&pixels, |r, g, b| g > 180 && r < 100 && b < 100);
+        assert!(red > 30, "the 2 px red curve is missing: {red} px");
+        assert!(green > 30, "the 8 px green curve is missing: {green} px");
+        assert!(
+            green > red * 2,
+            "the 8 px green curve must be wider than the 2 px red curve: red {red} px, green {green} px"
+        );
+
+        simp_tools::run(
+            &mut doc,
+            "surface.curve.set_key",
+            &json!({
+                "time": 0.0,
+                "visible": true,
+                "opacity": 1.0,
+                "color": "#0000ff",
+                "width": 6.0
+            }),
+        )
+        .unwrap();
+        let pixels = draw(&doc);
+        let red = count(&pixels, |r, g, b| r > 180 && g < 100 && b < 100);
+        let green = count(&pixels, |r, g, b| g > 180 && r < 100 && b < 100);
+        let blue = count(&pixels, |r, g, b| b > 180 && r < 100 && g < 100);
+        assert_eq!((red, green), (0, 0), "keys override per-curve colours");
+        assert!(blue > 60, "the keyed blue style is missing: {blue} px");
+    }
+
+    #[test]
+    fn animate_shelf_sets_removes_and_clears_surface_curve_style_keys() {
+        let mut window = Window::with_cube();
+        window.app.run(
+            "surface.curve.add",
+            json!({
+                "face": 4,
+                "points": [[-0.3, 0.0], [-0.1, 0.3], [0.1, -0.3], [0.3, 0.0]]
+            }),
+        );
+        window
+            .app
+            .run("surface.curve.set_key", json!({"time": 0.0}));
+        window.frame(vec![key(egui::Key::Num6)]);
+        window.frame(Vec::new());
+        let shelf = window.app.shelf_rect;
+        for label in [
+            "Curve visible",
+            "Curve opacity",
+            "Curve width",
+            "Curve colour",
+            "Set Curve Key",
+            "Remove Curve Key",
+            "Clear Curve Keys",
+        ] {
+            assert!(
+                window
+                    .app
+                    .hits
+                    .iter()
+                    .any(|(name, rect)| *name == label && shelf.contains(rect.center())),
+                "{label} is missing from the Animate shelf: {:?}",
+                window
+                    .app
+                    .hits
+                    .iter()
+                    .map(|(name, _)| *name)
+                    .collect::<Vec<_>>()
+            );
+        }
+
+        // Editing a field pauses playback so the advancing playhead does not
+        // replace the draft before it can be keyed.
+        window.app.animate_playing = true;
+        window.frame(Vec::new());
+        assert!(
+            window.app.animation_time > 0.0,
+            "playback advances before the edit"
+        );
+        window.click(hit_center(&window, "Curve visible"));
+        assert!(
+            !window.app.animate_playing,
+            "editing curve visibility stops playback"
+        );
+        assert!(!window.app.curve_key_draft.style.visible);
+        window.frame(Vec::new());
+        assert!(!window.app.curve_key_draft.style.visible);
+
+        window.app.animate_playing = true;
+        type_drag_value(&mut window, "Curve opacity", "0.25");
+        assert!(
+            !window.app.animate_playing,
+            "editing curve opacity stops playback"
+        );
+        assert!((window.app.curve_key_draft.style.opacity - 0.25).abs() < 1e-3);
+        window.frame(Vec::new());
+        assert!((window.app.curve_key_draft.style.opacity - 0.25).abs() < 1e-3);
+
+        window.app.animation_time = 0.0;
+        window.app.sync_curve_key_fields();
+        window.frame(Vec::new());
+        assert!(window.app.curve_key_draft.style.visible);
+        assert!((window.app.curve_key_draft.style.opacity - 1.0).abs() < 1e-3);
+
+        window.click(hit_center(&window, "Curve visible"));
+        assert!(!window.app.curve_key_draft.style.visible);
+        type_drag_value(&mut window, "Curve opacity", "0.25");
+        assert!((window.app.curve_key_draft.style.opacity - 0.25).abs() < 1e-3);
+        type_drag_value(&mut window, "Curve width", "18");
+        assert!((window.app.curve_key_draft.style.width - 18.0).abs() < 1e-3);
+        window.app.curve_key_draft.style.color = [12, 200, 80];
+        window.click(hit_center(&window, "Set Curve Key"));
+        let keys = window.app.doc.surface_curve_animation.keys();
+        assert_eq!(keys.len(), 1);
+        assert!(!keys[0].visible);
+        assert!((keys[0].opacity - 0.25).abs() < 1e-3);
+        assert_eq!(keys[0].color, [12, 200, 80]);
+        assert!((keys[0].width - 18.0).abs() < 1e-3);
+        assert!(
+            window
+                .app
+                .status
+                .contains("surface curve key set at 0.00 s (1 key)"),
+            "{}",
+            window.app.status
+        );
+
+        type_drag_value(&mut window, "Animation time", "1.0");
+        window.frame(Vec::new());
+        assert!((window.app.animation_time - 1.0).abs() < 1e-4);
+        assert!(!window.app.curve_key_draft.style.visible);
+        assert!((window.app.curve_key_draft.style.opacity - 0.25).abs() < 1e-3);
+        assert_eq!(window.app.curve_key_draft.style.color, [12, 200, 80]);
+        assert!((window.app.curve_key_draft.style.width - 18.0).abs() < 1e-3);
+
+        window.click(hit_center(&window, "Curve visible"));
+        type_drag_value(&mut window, "Curve opacity", "0.75");
+        type_drag_value(&mut window, "Curve width", "4");
+        window.app.curve_key_draft.style.color = [200, 40, 20];
+        let expected = egui::Stroke::new(4.0, Color32::from_rgba_unmultiplied(200, 40, 20, 191));
+        window.frame(Vec::new());
+        assert!(
+            window
+                .segments
+                .iter()
+                .any(|(_, _, stroke)| *stroke == expected),
+            "the shelf style fields preview the curve before keying"
+        );
+        window.click(hit_center(&window, "Set Curve Key"));
+        let keys = window.app.doc.surface_curve_animation.keys();
+        assert_eq!(keys.len(), 2);
+        assert!((keys[1].time - 1.0).abs() < 1e-4);
+        assert!(keys[1].visible);
+        assert!((keys[1].opacity - 0.75).abs() < 1e-3);
+        assert_eq!(keys[1].color, [200, 40, 20]);
+        assert!((keys[1].width - 4.0).abs() < 1e-3);
+
+        window.frame(Vec::new());
+        window.click(hit_center(&window, "Remove Curve Key"));
+        let keys = window.app.doc.surface_curve_animation.keys();
+        assert_eq!(keys.len(), 1);
+        assert_eq!(keys[0].time, 0.0);
+        assert!(
+            window.app.selected_curve_key.is_none(),
+            "removing the selected curve key clears the selection"
+        );
+        assert!(
+            window
+                .app
+                .status
+                .contains("surface curve style key removed"),
+            "{}",
+            window.app.status
+        );
+
+        window.app.selected_curve_key = Some(0.0);
+        window.frame(Vec::new());
+        window.click(hit_center(&window, "Clear Curve Keys"));
+        assert!(window.app.doc.surface_curve_animation.is_empty());
+        assert!(
+            window.app.selected_curve_key.is_none(),
+            "clearing curve keys clears the selection"
+        );
+        assert!(
+            window
+                .app
+                .status
+                .contains("surface curve style keys cleared"),
+            "{}",
+            window.app.status
+        );
+        window.frame(Vec::new());
+        assert_eq!(
+            window.app.curve_key_draft.style,
+            simp_core::SurfaceCurveStyle::default()
+        );
+    }
+
+    #[test]
+    fn animate_shelf_reads_selected_and_hovered_surface_curve_key_styles() {
+        let mut window = Window::with_cube();
+        add_test_curve(&mut window);
+        window.app.run(
+            "surface.curve.set_key",
+            json!({
+                "time": 0.0,
+                "visible": false,
+                "opacity": 0.25,
+                "color": "#102030",
+                "width": 2.0
+            }),
+        );
+        window.app.run(
+            "surface.curve.set_key",
+            json!({
+                "time": 1.0,
+                "visible": true,
+                "opacity": 0.75,
+                "color": "#c86432",
+                "width": 12.0
+            }),
+        );
+        window.frame(vec![key(egui::Key::Num6)]);
+        window.frame(Vec::new());
+        let shelf = window.app.shelf_rect;
+        let readout = window
+            .app
+            .hits
+            .iter()
+            .find(|(name, _)| *name == "Curve key readout")
+            .expect("Animate shelf curve key readout")
+            .1;
+        assert!(
+            shelf.contains(readout.center()),
+            "the curve key readout sits in the Animate shelf: {readout:?} vs {shelf:?}"
+        );
+        let texts = window.frame_texts(Vec::new());
+        assert!(
+            texts
+                .iter()
+                .any(|text| text == "curve key: hover or select a key"),
+            "the empty readout explains how to pick a curve key: {texts:?}"
+        );
+
+        let timeline = window
+            .app
+            .hits
+            .iter()
+            .find(|(name, _)| *name == "Timeline")
+            .expect("timeline track")
+            .1;
+        let track_left = timeline.left() + 8.0;
+        let track_span = timeline.width() - 16.0;
+        let duration = window.app.timeline_duration;
+        let curve_y = timeline.center().y + 15.0;
+        let at = |time: f32| Pos2::new(track_left + (time / duration) * track_span, curve_y);
+
+        window.frame(vec![egui::Event::PointerMoved(at(1.0))]);
+        let texts = window.frame_texts(Vec::new());
+        assert!(
+            texts.iter().any(|text| {
+                text == "hovered key 1.00 s: visible, opacity 0.75, width 12.0 px, #c86432"
+            }),
+            "hovering a curve key reads out its time and style in the shelf: {texts:?}"
+        );
+
+        let away = Pos2::new(4.0, 4.0);
+        window.frame(vec![egui::Event::PointerMoved(away)]);
+        let texts = window.frame_texts(Vec::new());
+        assert!(
+            texts
+                .iter()
+                .any(|text| text == "curve key: hover or select a key"),
+            "the readout clears when no curve key is selected or hovered: {texts:?}"
+        );
+
+        window.click(at(1.0));
+        window.frame(vec![egui::Event::PointerMoved(away)]);
+        let texts = window.frame_texts(Vec::new());
+        assert!(
+            texts.iter().any(|text| {
+                text == "selected key 1.00 s: visible, opacity 0.75, width 12.0 px, #c86432"
+            }),
+            "clicking a curve key keeps its style readout after the pointer leaves: {texts:?}"
+        );
+
+        window.frame(vec![egui::Event::PointerMoved(at(0.0))]);
+        let texts = window.frame_texts(Vec::new());
+        assert!(
+            texts.iter().any(|text| {
+                text == "hovered key 0.00 s: hidden, opacity 0.25, width 2.0 px, #102030"
+            }),
+            "a hovered key takes the readout over from the selected key: {texts:?}"
+        );
+        window.frame(vec![egui::Event::PointerMoved(away)]);
+        let texts = window.frame_texts(Vec::new());
+        assert!(
+            texts.iter().any(|text| {
+                text == "selected key 1.00 s: visible, opacity 0.75, width 12.0 px, #c86432"
+            }),
+            "moving off a hovered curve key returns to the selected key: {texts:?}"
+        );
+
+        window.click(hit_center(&window, "Curve visible"));
+        type_drag_value(&mut window, "Curve opacity", "0.5");
+        type_drag_value(&mut window, "Curve width", "22");
+        window.app.curve_key_draft.style.color = [1, 2, 3];
+        window.frame(Vec::new());
+        let texts = window.frame_texts(Vec::new());
+        assert!(
+            texts.iter().any(|text| {
+                text == "selected key 1.00 s: hidden, opacity 0.50, width 22.0 px, #010203"
+            }),
+            "the selected readout follows live style edits at the playhead: {texts:?}"
+        );
+        window.click(hit_center(&window, "Set Curve Key"));
+        window.frame(vec![egui::Event::PointerMoved(away)]);
+        let texts = window.frame_texts(Vec::new());
+        assert!(
+            texts.iter().any(|text| {
+                text == "selected key 1.00 s: hidden, opacity 0.50, width 22.0 px, #010203"
+            }),
+            "the selected readout shows current style values after a key is replaced: {texts:?}"
+        );
+
+        let timeline = window
+            .app
+            .hits
+            .iter()
+            .find(|(name, _)| *name == "Timeline")
+            .expect("timeline track")
+            .1;
+        let track_left = timeline.left() + 8.0;
+        let track_span = timeline.width() - 16.0;
+        let curve_y = timeline.center().y + 15.0;
+        let blank = Pos2::new(track_left + (0.5 / duration) * track_span, curve_y);
+        window.click(blank);
+        window.frame(vec![egui::Event::PointerMoved(away)]);
+        assert!(window.app.selected_curve_key.is_none());
+        let texts = window.frame_texts(Vec::new());
+        assert!(
+            texts
+                .iter()
+                .any(|text| text == "curve key: hover or select a key"),
+            "clicking empty timeline space clears the selected curve key: {texts:?}"
+        );
+    }
+
+    #[test]
+    fn curve_key_readout_fits_compact_shelves() {
+        for size in [Vec2::new(720.0, 480.0), Vec2::new(390.0, 844.0)] {
+            let mut window = Window::with_cube_at(size);
+            add_test_curve(&mut window);
+            window.app.run(
+                "surface.curve.set_key",
+                json!({
+                    "time": 0.0,
+                    "visible": false,
+                    "opacity": 0.25,
+                    "color": "#102030",
+                    "width": 2.0
+                }),
+            );
+            window.app.run(
+                "surface.curve.set_key",
+                json!({
+                    "time": 1.0,
+                    "visible": true,
+                    "opacity": 0.75,
+                    "color": "#c86432",
+                    "width": 12.0
+                }),
+            );
+            window.frame(vec![key(egui::Key::Num6)]);
+            window.frame(Vec::new());
+            let shelf = window.app.shelf_rect;
+            let screen = Rect::from_min_size(Pos2::ZERO, size);
+            let timeline = window
+                .app
+                .hits
+                .iter()
+                .find(|(name, _)| *name == "Timeline")
+                .expect("timeline track")
+                .1;
+            let track_left = timeline.left() + 8.0;
+            let track_span = timeline.width() - 16.0;
+            let duration = window.app.timeline_duration;
+            let compact = size.x < 600.0 || size.y < 460.0;
+            let curve_y = timeline.center().y + if compact { 20.0 } else { 15.0 };
+            let one = Pos2::new(track_left + (1.0 / duration) * track_span, curve_y);
+
+            window.frame(vec![egui::Event::PointerMoved(one)]);
+            let rects = window.frame_text_rects(Vec::new());
+            let expected = "hovered key 1.00 s: visible, opacity 0.75, width 12.0 px, #c86432";
+            let hover_rect = rects
+                .iter()
+                .find(|(text, _)| text == expected)
+                .unwrap_or_else(|| {
+                    panic!("missing hovered curve key readout at {size:?}: {rects:?}")
+                })
+                .1;
+            let readout = window
+                .app
+                .hits
+                .iter()
+                .find(|(name, _)| *name == "Curve key readout")
+                .expect("curve key readout")
+                .1;
+            assert!(
+                shelf.contains(readout.center())
+                    && screen.contains(readout.min)
+                    && screen.contains(readout.max),
+                "hovered curve key readout at {readout:?} sits outside the shelf {shelf:?} or screen at {size:?}"
+            );
+            assert!(
+                shelf.contains(hover_rect.min)
+                    && shelf.contains(hover_rect.max)
+                    && screen.contains(hover_rect.min)
+                    && screen.contains(hover_rect.max),
+                "hovered curve key text at {hover_rect:?} is clipped at {size:?}"
+            );
+
+            window.click(one);
+            window.frame(vec![egui::Event::PointerMoved(Pos2::new(4.0, 4.0))]);
+            let rects = window.frame_text_rects(Vec::new());
+            let expected = "selected key 1.00 s: visible, opacity 0.75, width 12.0 px, #c86432";
+            let selected_rect = rects
+                .iter()
+                .find(|(text, _)| text == expected)
+                .unwrap_or_else(|| {
+                    panic!("missing selected curve key readout at {size:?}: {rects:?}")
+                })
+                .1;
+            let readout = window
+                .app
+                .hits
+                .iter()
+                .find(|(name, _)| *name == "Curve key readout")
+                .expect("curve key readout")
+                .1;
+            assert!(
+                shelf.contains(readout.center())
+                    && screen.contains(readout.min)
+                    && screen.contains(readout.max)
+                    && shelf.contains(selected_rect.min)
+                    && shelf.contains(selected_rect.max)
+                    && screen.contains(selected_rect.min)
+                    && screen.contains(selected_rect.max),
+                "selected curve key readout at {readout:?} / {selected_rect:?} is clipped at {size:?}"
+            );
+
+            window.app.run(
+                "surface.curve.set_key",
+                json!({
+                    "time": 600.0,
+                    "visible": true,
+                    "opacity": 1.0,
+                    "color": "#ffffff",
+                    "width": 1024.0
+                }),
+            );
+            window.frame(Vec::new());
+            let timeline = window
+                .app
+                .hits
+                .iter()
+                .find(|(name, _)| *name == "Timeline")
+                .expect("timeline track")
+                .1;
+            let track_left = timeline.left() + 8.0;
+            let track_span = timeline.width() - 16.0;
+            let duration = window.app.timeline_duration;
+            let curve_y = timeline.center().y + if compact { 20.0 } else { 15.0 };
+            let far = Pos2::new(track_left + (600.0 / duration) * track_span, curve_y);
+            window.frame(vec![egui::Event::PointerMoved(far)]);
+            let rects = window.frame_text_rects(Vec::new());
+            let expected = "hovered key 600.00 s: visible, opacity 1.00, width 1024.0 px, #ffffff";
+            let far_rect = rects
+                .iter()
+                .find(|(text, _)| text == expected)
+                .unwrap_or_else(|| {
+                    panic!("missing longest curve key readout at {size:?}: {rects:?}")
+                })
+                .1;
+            assert!(
+                shelf.contains(far_rect.min)
+                    && shelf.contains(far_rect.max)
+                    && screen.contains(far_rect.min)
+                    && screen.contains(far_rect.max),
+                "longest curve key readout at {far_rect:?} is clipped at {size:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn curve_key_selection_clears_when_curves_are_removed_or_baked() {
+        let mut window = Window::with_cube();
+        let id = add_test_curve(&mut window);
+        window
+            .app
+            .run("surface.curve.set_key", json!({"time": 0.0}));
+        window.app.selected_curve_key = Some(0.0);
+        window.app.run("surface.curve.remove", json!({"id": id}));
+        assert!(
+            window.app.selected_curve_key.is_none(),
+            "removing the last curve clears the selected curve key"
+        );
+
+        add_test_curve(&mut window);
+        window
+            .app
+            .run("surface.curve.set_key", json!({"time": 0.0}));
+        window.app.selected_curve_key = Some(0.0);
+        window.app.run("surface.curve.bake", json!({}));
+        assert!(
+            window.app.selected_curve_key.is_none(),
+            "baking curves clears the selected curve key"
+        );
+        assert!(window.app.doc.surface_curves.is_empty());
+    }
+
+    #[test]
+    fn animate_timeline_shows_clicks_and_retimes_surface_curve_keys() {
+        let mut window = Window::with_cube();
+        window.app.run(
+            "surface.curve.add",
+            json!({
+                "face": 4,
+                "points": [[-0.3, 0.0], [-0.1, 0.3], [0.1, -0.3], [0.3, 0.0]]
+            }),
+        );
+        window.app.run(
+            "surface.curve.set_key",
+            json!({
+                "time": 0.0,
+                "visible": false,
+                "opacity": 0.25,
+                "color": "#102030",
+                "width": 2.0
+            }),
+        );
+        window.app.run(
+            "surface.curve.set_key",
+            json!({
+                "time": 1.0,
+                "visible": true,
+                "opacity": 1.0,
+                "color": "#c86432",
+                "width": 12.0
+            }),
+        );
+        window.frame(vec![key(egui::Key::Num6)]);
+        window.frame(Vec::new());
+        let timeline = window
+            .app
+            .hits
+            .iter()
+            .find(|(name, _)| *name == "Timeline")
+            .expect("timeline track")
+            .1;
+        let track_left = timeline.left() + 8.0;
+        let track_span = timeline.width() - 16.0;
+        let duration = window.app.timeline_duration;
+        let curve_y = timeline.center().y + 15.0;
+        let at = |time: f32| Pos2::new(track_left + (time / duration) * track_span, curve_y);
+        let dot_color = Color32::from_rgb(190, 140, 255);
+        let solid: Vec<_> = window
+            .circles
+            .iter()
+            .filter(|(center, _, fill, _)| *fill == dot_color && timeline.contains(*center))
+            .collect();
+        assert_eq!(
+            solid.len(),
+            1,
+            "only the visible surface curve key draws a solid dot: {solid:?}"
+        );
+        let one_x = track_left + (1.0 / duration) * track_span;
+        assert!(
+            (solid[0].0.x - one_x).abs() < 0.75 && (solid[0].0.y - curve_y).abs() < 0.75,
+            "the visible key dot sits at 1 s on the curve row: {:?}",
+            solid[0].0
+        );
+        let hollow: Vec<_> = window
+            .circles
+            .iter()
+            .filter(|(center, _, fill, stroke)| {
+                timeline.contains(*center)
+                    && *fill == Color32::TRANSPARENT
+                    && stroke.color == dot_color
+                    && stroke.width > 0.0
+            })
+            .collect();
+        assert_eq!(
+            hollow.len(),
+            1,
+            "the hidden surface curve key draws a hollow ring: {hollow:?}"
+        );
+        assert!(
+            (hollow[0].0.x - track_left).abs() < 0.75 && (hollow[0].0.y - curve_y).abs() < 0.75,
+            "the hidden key ring sits at 0 s on the curve row: {:?}",
+            hollow[0].0
+        );
+
+        window.frame(vec![egui::Event::PointerMoved(at(1.0))]);
+        let texts = window.frame_texts(Vec::new());
+        assert!(
+            texts.iter().any(|text| text == "key curve: 1.00 s"),
+            "hovering a curve key dot names its track and time: {texts:?}"
+        );
+
+        window.app.animation_time = 0.25;
+        window.frame(Vec::new());
+        window.click(at(1.0));
+        assert!(
+            (window.app.animation_time - 1.0).abs() < 1e-4,
+            "clicking the curve key dot jumps to its time: {}",
+            window.app.animation_time
+        );
+        assert!(
+            window.app.status.contains("selected curve key at 1.00 s"),
+            "{}",
+            window.app.status
+        );
+        assert!(
+            window
+                .app
+                .selected_curve_key
+                .is_some_and(|time| (time - 1.0).abs() < 1e-4),
+            "clicking a curve key selects it: {:?}",
+            window.app.selected_curve_key
+        );
+
+        let depth = window.depth();
+        let from = at(1.0);
+        let to = at(0.63);
+        window.frame(vec![egui::Event::PointerMoved(from)]);
+        window.frame(vec![button(from, true)]);
+        window.time += 1.0;
+        window.frame(Vec::new());
+        window.frame(vec![egui::Event::PointerMoved(to)]);
+        assert!(
+            window.app.timeline_key_drag.is_some(),
+            "pressing a violet curve key dot starts a key drag"
+        );
+        assert!(
+            (window.app.animation_time - 0.65).abs() < 1e-3,
+            "the dragged curve key snaps to {} s",
+            window.app.animation_time
+        );
+        assert!(
+            window
+                .app
+                .selected_curve_key
+                .is_some_and(|time| (time - 0.65).abs() < 1e-3),
+            "dragging follows the selected curve key time: {:?}",
+            window.app.selected_curve_key
+        );
+        let texts = window.frame_texts(Vec::new());
+        assert!(
+            texts
+                .iter()
+                .any(|text| text.contains("moving curve key: 0.65 s")),
+            "the timeline names the moving curve key: {texts:?}"
+        );
+        assert!(
+            window.app.status.contains("moving curve key: 0.65 s"),
+            "{}",
+            window.app.status
+        );
+        let keys = window.app.doc.surface_curve_animation.keys();
+        assert_eq!(keys.len(), 2);
+        assert!((keys[1].time - 0.65).abs() < 1e-3);
+        assert!(keys[1].visible);
+        assert_eq!(keys[1].color, [200, 100, 50]);
+        assert_eq!(window.depth(), depth, "live dragging adds no history step");
+        window.frame(vec![button(to, false)]);
+        assert_eq!(
+            window.app.doc.last_command.as_deref(),
+            Some("surface.curve.move_key")
+        );
+        assert_eq!(window.depth(), depth + 1, "one drag is one undo step");
+        assert!(
+            window.app.status.contains("moved curve key to 0.65 s"),
+            "{}",
+            window.app.status
+        );
+        let keys = window.app.doc.surface_curve_animation.keys();
+        assert_eq!(keys.len(), 2);
+        assert!((keys[0].time).abs() < 1e-4);
+        assert!((keys[1].time - 0.65).abs() < 1e-3);
+        assert!(keys[1].visible);
+        assert_eq!(keys[1].color, [200, 100, 50]);
+        assert_eq!(keys[1].width, 12.0);
+
+        window.app.run("edit.undo", json!({}));
+        assert!(
+            window.app.selected_curve_key.is_none(),
+            "undo clears a selection whose key time no longer exists"
+        );
+        let keys = window.app.doc.surface_curve_animation.keys();
+        assert!(
+            (keys[1].time - 1.0).abs() < 1e-4,
+            "undo restores the key time"
+        );
+        assert_eq!(window.app.doc.animation_end_time(), 1.0);
+
+        // Escape cancels a live curve key drag and restores its old time.
+        let before = window.app.doc.surface_curve_animation.clone();
+        let from = at(1.0);
+        let to = at(0.8);
+        window.frame(vec![egui::Event::PointerMoved(from)]);
+        window.frame(vec![button(from, true)]);
+        window.time += 1.0;
+        window.frame(Vec::new());
+        window.frame(vec![egui::Event::PointerMoved(to)]);
+        assert!(window.app.timeline_key_drag.is_some());
+        assert!((window.app.doc.surface_curve_animation.keys()[1].time - 0.8).abs() < 1e-3);
+        window.frame(vec![key(egui::Key::Escape)]);
+        assert!(window.app.timeline_key_drag.is_none());
+        assert_eq!(window.app.doc.surface_curve_animation, before);
+        assert!(
+            window
+                .app
+                .selected_curve_key
+                .is_some_and(|time| (time - 1.0).abs() < 1e-4),
+            "cancelling a curve drag restores the selected key time: {:?}",
+            window.app.selected_curve_key
+        );
+        assert!(window.app.status.contains("key move cancelled"));
+        window.frame(vec![button(to, false)]);
+    }
+
+    #[test]
+    fn compact_timeline_curves_use_bottom_lane_and_replace_target() {
+        let mut window = Window::with_cube_at(Vec2::new(390.0, 844.0));
+        window.app.run(
+            "surface.curve.add",
+            json!({
+                "face": 4,
+                "points": [[-0.3, 0.0], [-0.1, 0.3], [0.1, -0.3], [0.3, 0.0]]
+            }),
+        );
+        window.app.run(
+            "surface.curve.set_key",
+            json!({
+                "time": 0.0,
+                "visible": true,
+                "opacity": 1.0,
+                "color": "#102030",
+                "width": 2.0
+            }),
+        );
+        window.app.run(
+            "surface.curve.set_key",
+            json!({
+                "time": 1.0,
+                "visible": true,
+                "opacity": 1.0,
+                "color": "#c86432",
+                "width": 12.0
+            }),
+        );
+        window.frame(vec![key(egui::Key::Num6)]);
+        window.frame(Vec::new());
+        let timeline = window
+            .app
+            .hits
+            .iter()
+            .find(|(name, _)| *name == "Timeline")
+            .expect("timeline track")
+            .1;
+        assert!(
+            timeline.height() >= 80.0,
+            "the compact timeline keeps room for three key rows: {timeline:?}"
+        );
+        let track_left = timeline.left() + 8.0;
+        let track_span = timeline.width() - 16.0;
+        let duration = window.app.timeline_duration;
+        let curve_y = timeline.center().y + 20.0;
+        let at = |time: f32| Pos2::new(track_left + (time / duration) * track_span, curve_y);
+        let dot_color = Color32::from_rgb(190, 140, 255);
+        let solid: Vec<_> = window
+            .circles
+            .iter()
+            .filter(|(center, _, fill, _)| *fill == dot_color && timeline.contains(*center))
+            .collect();
+        assert_eq!(
+            solid.len(),
+            2,
+            "both compact curve key dots draw: {solid:?}"
+        );
+        for time in [0.0f32, 1.0] {
+            let expected_x = track_left + (time / duration) * track_span;
+            assert!(
+                solid.iter().any(|(center, _, _, _)| {
+                    (center.x - expected_x).abs() < 0.75 && (center.y - curve_y).abs() < 0.75
+                }),
+                "missing compact curve key dot at {time} s"
+            );
+        }
+
+        window.app.animation_time = 0.25;
+        window.frame(Vec::new());
+        window.click(at(1.0));
+        assert!((window.app.animation_time - 1.0).abs() < 1e-4);
+        assert!(window.app.status.contains("selected curve key at 1.00 s"));
+
+        // The status line can reflow the compact shell, so move the pointer
+        // once, lay out the new frame, and read the timeline again before
+        // dragging its curve key.
+        window.frame(Vec::new());
+        window.frame(vec![egui::Event::PointerMoved(at(1.0))]);
+        let timeline = window
+            .app
+            .hits
+            .iter()
+            .find(|(name, _)| *name == "Timeline")
+            .expect("timeline track")
+            .1;
+        let track_left = timeline.left() + 8.0;
+        let track_span = timeline.width() - 16.0;
+        let curve_y = timeline.center().y + 20.0;
+        let at = |time: f32| Pos2::new(track_left + (time / duration) * track_span, curve_y);
+        let from = at(1.0);
+        let to = at(0.02);
+        window.frame(vec![egui::Event::PointerMoved(from)]);
+        window.frame(vec![button(from, true)]);
+        window.time += 1.0;
+        window.frame(Vec::new());
+        window.frame(vec![egui::Event::PointerMoved(to)]);
+        assert!(
+            window.app.timeline_key_drag.is_some(),
+            "dragging a compact curve dot starts a key drag"
+        );
+        let keys = window.app.doc.surface_curve_animation.keys();
+        assert_eq!(
+            keys.len(),
+            1,
+            "dropping on the 0 s key replaces the target in the preview"
+        );
+        assert!(keys[0].time.abs() < 1e-4);
+        assert_eq!(keys[0].color, [200, 100, 50]);
+        assert_eq!(keys[0].width, 12.0);
+        let depth = window.depth();
+        window.frame(vec![button(to, false)]);
+        assert_eq!(
+            window.app.doc.last_command.as_deref(),
+            Some("surface.curve.move_key")
+        );
+        assert_eq!(
+            window.depth(),
+            depth + 1,
+            "replacement drag is one undo step"
+        );
+        assert_eq!(window.app.doc.surface_curve_animation.key_count(), 1);
+        window.app.run("edit.undo", json!({}));
+        let keys = window.app.doc.surface_curve_animation.keys();
+        assert_eq!(keys.len(), 2, "undo restores both keys");
+        assert_eq!(keys[0].color, [16, 32, 48]);
+        assert_eq!(keys[0].width, 2.0);
+        assert!((keys[1].time - 1.0).abs() < 1e-4);
+        assert_eq!(keys[1].color, [200, 100, 50]);
+        assert_eq!(keys[1].width, 12.0);
+    }
+
+    #[test]
+    fn a_one_axis_size_drag_refuses_while_surface_curves_exist() {
+        let mut window = Window::with_cube();
+        window.app.run(
+            "surface.curve.add",
+            json!({
+                "face": 4,
+                "points": [[-0.3, 0.0], [-0.1, 0.3], [0.1, -0.3], [0.3, 0.0]]
+            }),
+        );
+        window.app.doc.selection =
+            Selection::faces((0..window.app.doc.mesh.face_count()).map(|i| FaceId::new(i as u32)));
+        window.app.tool = Tool::Size;
+        window.frame(Vec::new());
+        let centre = window.centre();
+        let origin = window.screen(centre);
+        let length = gizmo::handle_length(&window.app.camera);
+        let tip = window.screen(centre + Vec3::X * length);
+        let grab = origin + (tip - origin) * 0.5;
+        let depth = window.depth();
+        let mesh_before = window.app.doc.mesh.clone();
+        window.drag(grab, grab + (tip - origin));
+        assert_eq!(window.app.doc.mesh, mesh_before, "the mesh stays unchanged");
+        assert_eq!(window.depth(), depth, "the refused drag adds no undo step");
+        assert_eq!(window.app.doc.surface_curves.len(), 1);
     }
 
     #[test]
@@ -18409,7 +21248,9 @@ mod interaction_tests {
         }
         let error = run_shot_file(&model, "iso", &iso_out, Some(0.5)).unwrap_err();
         assert!(
-            error.contains("no keyed bone, hair, camera or part visibility animation"),
+            error.contains(
+                "no keyed bone, hair, camera, part visibility or surface curve animation"
+            ),
             "{error}"
         );
         let error = run_shot_file(&dir.join("missing.simp"), "iso", &iso_out, None).unwrap_err();
@@ -18805,6 +21646,211 @@ mod interaction_tests {
     }
 
     #[test]
+    fn cli_shot_animation_frames_place_surface_curves_on_the_posed_mesh_and_skip_preview() {
+        let _shot_test_lock = lock_shot_tests();
+        let dir = std::env::temp_dir().join(format!("simp-cli-curves-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("curve_pose.simp");
+        let mut doc = Document::default();
+        simp_tools::run(
+            &mut doc,
+            "mesh.add_primitive",
+            &json!({"primitive": "cube"}),
+        )
+        .unwrap();
+        simp_tools::run(
+            &mut doc,
+            "rig.add_bone",
+            &json!({"name": "root", "head": [0.0, 0.0, 0.0], "tail": [0.0, 1.0, 0.0]}),
+        )
+        .unwrap();
+        simp_tools::run(
+            &mut doc,
+            "surface.curve.add",
+            &json!({
+                "face": 4,
+                "points": [[-0.3, 0.0], [-0.1, 0.3], [0.1, -0.3], [0.3, 0.0]]
+            }),
+        )
+        .unwrap();
+        for (time, x) in [(0.0, -0.6), (0.5, 0.6)] {
+            simp_tools::run(
+                &mut doc,
+                "rig.set_key",
+                &json!({
+                    "bone": 0,
+                    "time": time,
+                    "position": [x, 0.0, 0.0],
+                    "rotation": [0.0, 0.0, 0.0]
+                }),
+            )
+            .unwrap();
+            simp_tools::run(
+                &mut doc,
+                "camera.set_key",
+                &json!({
+                    "time": time,
+                    "target": [0.0, 0.0, 0.0],
+                    "distance": 3.0,
+                    "yaw": 0.0,
+                    "pitch": 1.0
+                }),
+            )
+            .unwrap();
+        }
+        simp_tools::run(
+            &mut doc,
+            "io.save",
+            &json!({"path": path.to_string_lossy()}),
+        )
+        .unwrap();
+
+        let camera = OrbitCamera {
+            target: Vec3::ZERO,
+            distance: 3.0,
+            yaw: 0.0,
+            pitch: 1.0,
+            ..OrbitCamera::default()
+        };
+        let project_pixel = |point: Vec3| {
+            let ndc = camera
+                .project(point, 1280.0 / 800.0)
+                .expect("posed curve point is in front of the camera");
+            ((ndc.x * 0.5 + 0.5) * 1280.0, (0.5 - ndc.y * 0.5) * 800.0)
+        };
+        let curve = doc.surface_curves.curves()[0].clone();
+        let rest_frame = FaceFrame::of(&doc.mesh, curve.face).expect("rest face frame");
+        let rest_center = project_pixel(curve.world_samples(rest_frame, 24)[12]);
+        let posed_center = |time: f32| {
+            let mut posed_doc = doc.clone();
+            posed_doc
+                .evaluate_animation_at(time)
+                .expect("evaluate pose at frame time");
+            let mut mesh = posed_doc.mesh.clone();
+            apply_display_pose(&posed_doc, &mut mesh, true);
+            let frame = FaceFrame::of(&mesh, curve.face).expect("posed face frame");
+            project_pixel(curve.world_samples(frame, 24)[12])
+        };
+        let expected = [posed_center(0.0), posed_center(0.5)];
+        assert!(
+            (expected[0].0 - rest_center.0).abs() > 150.0
+                && (expected[1].0 - rest_center.0).abs() > 150.0,
+            "the test pose must move the curve well away from its rest placement"
+        );
+
+        let frames = dir.join("frames");
+        let message = match run_shot_command(&path, "iso", &frames, None, Some(2.0), Some(1.0)) {
+            Ok(message) => message,
+            Err(error) if error.contains("GPU adapter") || error.contains("GPU device") => {
+                eprintln!("skipped: {error}");
+                let _ = std::fs::remove_dir_all(&dir);
+                return;
+            }
+            Err(error) => panic!("curve animation shot failed: {error}"),
+        };
+        assert!(message.contains("2 PNG frames"), "{message}");
+
+        let curve_pixels = |image: &image::RgbaImage| {
+            let mut count = 0usize;
+            let mut sum_x = 0.0f64;
+            let mut sum_y = 0.0f64;
+            for (x, y, pixel) in image.enumerate_pixels() {
+                if pixel[0] > 190 && pixel[1] < 130 && pixel[2] < 150 {
+                    count += 1;
+                    sum_x += x as f64;
+                    sum_y += y as f64;
+                }
+            }
+            if count == 0 {
+                (0, 0.0, 0.0)
+            } else {
+                (
+                    count,
+                    (sum_x / count as f64) as f32,
+                    (sum_y / count as f64) as f32,
+                )
+            }
+        };
+
+        let mut centers = Vec::new();
+        for (index, expected) in expected.into_iter().enumerate() {
+            let frame = image::open(frames.join(format!("frame_{index:06}.png")))
+                .expect("decode curve animation frame")
+                .to_rgba8();
+            let (count, x, y) = curve_pixels(&frame);
+            assert!(count > 100, "frame {index} is missing the curve: {count}");
+            let distance = (x - expected.0).hypot(y - expected.1);
+            assert!(
+                distance < 30.0,
+                "frame {index} curve centroid ({x:.1}, {y:.1}) is not at the posed placement ({:.1}, {:.1}) within {distance:.1} px",
+                expected.0,
+                expected.1
+            );
+            let rest_distance = (x - rest_center.0).hypot(y - rest_center.1);
+            assert!(
+                rest_distance > 100.0,
+                "frame {index} curve stayed at its rest placement"
+            );
+            centers.push((x, y));
+        }
+        let frame_shift = (centers[1].0 - centers[0].0).hypot(centers[1].1 - centers[0].1);
+        assert!(
+            frame_shift > 250.0,
+            "the two animation frames must place the curve at different posed positions: {frame_shift:.1} px"
+        );
+
+        simp_tools::run(
+            &mut doc,
+            "mesh.tessellate",
+            &json!({"levels": 1, "bake": false}),
+        )
+        .unwrap();
+        assert_ne!(
+            doc.preview_mesh().0.face_count(),
+            doc.mesh.face_count(),
+            "the preview must change the face count so shot curves skip"
+        );
+        let preview_path = dir.join("curve_preview.simp");
+        simp_tools::run(
+            &mut doc,
+            "io.save",
+            &json!({"path": preview_path.to_string_lossy()}),
+        )
+        .unwrap();
+        let preview_frames = dir.join("preview_frames");
+        let message = run_shot_command(
+            &preview_path,
+            "iso",
+            &preview_frames,
+            None,
+            Some(2.0),
+            Some(1.0),
+        )
+        .expect("tessellation preview animation shot");
+        assert!(message.contains("2 PNG frames"), "{message}");
+        for index in [0, 1] {
+            let frame = image::open(preview_frames.join(format!("frame_{index:06}.png")))
+                .expect("decode preview animation frame")
+                .to_rgba8();
+            let bright = frame
+                .pixels()
+                .filter(|pixel| pixel[0] > 170 && pixel[1] > 170 && pixel[2] > 170)
+                .count();
+            assert!(
+                bright > 300,
+                "preview frame {index} must render the tessellated mesh, bright pixels: {bright}"
+            );
+            let (count, _, _) = curve_pixels(&frame);
+            assert_eq!(
+                count, 0,
+                "preview frame {index} must skip curves when face counts differ"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn cli_shot_animation_exports_frames_apng_and_avi_natively() {
         let _shot_test_lock = lock_shot_tests();
         let dir = std::env::temp_dir().join(format!("simp-cli-anim-{}", std::process::id()));
@@ -18972,7 +22018,9 @@ mod interaction_tests {
         let error =
             run_shot_command(&static_path, "iso", &target, None, Some(2.0), Some(1.0)).unwrap_err();
         assert!(
-            error.contains("no keyed bone, hair, camera or part visibility animation"),
+            error.contains(
+                "no keyed bone, hair, camera, part visibility or surface curve animation"
+            ),
             "{error}"
         );
         assert!(!target.exists(), "bad animation requests leave no output");
@@ -19985,27 +23033,27 @@ mod interaction_tests {
         };
         let bevel_preview = ready.mesh().expect("the ready preview mesh");
         assert!(std::ptr::eq(
-            preview_source(Some(&ready), &cage, Some(&tessellated), false),
+            preview_source(Some(&ready), None, &cage, Some(&tessellated), false),
             bevel_preview
         ));
         assert!(std::ptr::eq(
-            preview_source(Some(&ready), &cage, Some(&tessellated), true),
+            preview_source(Some(&ready), None, &cage, Some(&tessellated), true),
             bevel_preview
         ));
         assert!(std::ptr::eq(
-            preview_source(Some(&refused), &cage, Some(&tessellated), false),
+            preview_source(Some(&refused), None, &cage, Some(&tessellated), false),
             &cage
         ));
         assert!(std::ptr::eq(
-            preview_source(None, &cage, Some(&tessellated), false),
+            preview_source(None, None, &cage, Some(&tessellated), false),
             &tessellated
         ));
         assert!(std::ptr::eq(
-            preview_source(None, &cage, Some(&tessellated), true),
+            preview_source(None, None, &cage, Some(&tessellated), true),
             &cage
         ));
         assert!(std::ptr::eq(
-            preview_source(None, &cage, None, false),
+            preview_source(None, None, &cage, None, false),
             &cage
         ));
     }
@@ -23046,7 +26094,7 @@ mod interaction_tests {
             .expect("load autosave");
         assert_eq!(markers, window.app.doc.markers, "autosave keeps markers");
         assert_eq!(
-            parts.11, window.app.doc.hair_animation,
+            parts.hair_animation, window.app.doc.hair_animation,
             "autosave keeps hair transform keys"
         );
         let _ = std::fs::remove_dir_all(&dir);
@@ -25835,6 +28883,17 @@ mod interaction_tests {
         window.app.settings.last_folder = Some(dir.clone());
         window.frame(Vec::new());
         window.time += 1.0;
+        let keep = hit_center(&window, "Keep Poly Shapes");
+        window.click(keep);
+        window.frame(Vec::new());
+        window.frame(Vec::new());
+        assert_eq!(
+            window.app.export.vector_export,
+            crate::export_ui::VectorExportMode::KeepPolyShapes
+        );
+        window.frame(vec![egui::Event::PointerMoved(Pos2::new(4.0, 4.0))]);
+        window.time += 1.0;
+        window.frame(Vec::new());
         let button = hit_center(&window, "Export Vector UVs");
         let hints = hover_texts(&mut window, button);
         assert!(
@@ -26016,6 +29075,403 @@ mod interaction_tests {
         let layer = std::fs::read_to_string(target.join("layers/base/0.svg")).expect("layer svg");
         assert!(layer.contains("#e8c547"), "{layer}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn export_vector_paint_option_switches_between_baked_uvs_and_poly_shapes() {
+        use crate::export_ui::VectorExportMode;
+        let dir = temp_dir("export-vector-mode");
+        let mut window = Window::with_cube();
+        let export = hit_center(&window, "Export");
+        window.click(export);
+        window.frame(Vec::new());
+        assert!(window.app.export.open);
+        window.time += 1.0;
+
+        // The choice is visible on every document, defaults to Baked UVs and
+        // Keep Poly Shapes is disabled until Vector paint is unwrapped.
+        assert_eq!(window.app.export.vector_export, VectorExportMode::BakedUvs);
+        assert!(window.app.hits.iter().any(|(name, _)| *name == "Baked UVs"));
+        assert!(
+            window
+                .app
+                .hits
+                .iter()
+                .any(|(name, _)| *name == "Keep Poly Shapes")
+        );
+        let keep = hit_center(&window, "Keep Poly Shapes");
+        let hints = hover_texts(&mut window, keep);
+        assert!(
+            hints
+                .iter()
+                .any(|text| text.contains("Keep Poly Shapes needs an unwrapped Vector document")),
+            "disabled Keep Poly Shapes hint missing: {hints:?}"
+        );
+        window.click(keep);
+        window.frame(Vec::new());
+        assert_eq!(
+            window.app.export.vector_export,
+            VectorExportMode::BakedUvs,
+            "a disabled Keep Poly Shapes choice must not change the mode"
+        );
+
+        window.app.run("paint.mode", json!({"mode": "vector"}));
+        window.app.run("paint.unwrap", json!({"resolution": 64}));
+        window.app.run(
+            "paint.shape.add",
+            json!({
+                "channel": "base",
+                "layer": 0,
+                "shapes": [{
+                    "kind": "circle",
+                    "center": [0.5, 0.5],
+                    "radius": 0.1,
+                    "fill": {"type": "solid", "color": "#e8c547"},
+                    "opacity": 1.0
+                }]
+            }),
+        );
+        window.app.settings.last_folder = Some(dir.clone());
+        window.frame(Vec::new());
+        window.time += 1.0;
+        let keep = hit_center(&window, "Keep Poly Shapes");
+        let hints = hover_texts(&mut window, keep);
+        assert!(
+            hints.iter().any(|text| text.contains(
+                "Keep Poly Shapes: preserve editable vector paint as SVG polygon shapes"
+            )),
+            "enabled Keep Poly Shapes hint missing: {hints:?}"
+        );
+        window.click(keep);
+        window.frame(Vec::new());
+        window.frame(Vec::new());
+        assert_eq!(
+            window.app.export.vector_export,
+            VectorExportMode::KeepPolyShapes
+        );
+        let texts = window.frame_text_rects(Vec::new());
+        assert!(
+            texts
+                .iter()
+                .any(|(text, _)| text.contains("Keep Poly Shapes writes a Vector UVs folder")),
+            "Keep Poly Shapes description missing: {texts:?}"
+        );
+
+        // Baked-only model exports are disabled with hints and do not open a
+        // picker while Keep Poly Shapes is selected.
+        let reset_pointer = |window: &mut Window| {
+            window.frame(vec![egui::Event::PointerMoved(Pos2::new(4.0, 4.0))]);
+            window.time += 1.0;
+            window.frame(Vec::new());
+        };
+        for (label, hint) in [
+            ("Export GLB", "GLB needs baked UVs"),
+            ("Export OBJ", "OBJ needs baked UVs"),
+            (
+                "Export card",
+                "The imposter card keeps only the flat mesh colour and hair",
+            ),
+        ] {
+            reset_pointer(&mut window);
+            let button = hit_center(&window, label);
+            let hints = hover_texts(&mut window, button);
+            assert!(
+                hints.iter().any(|text| text.contains(hint)),
+                "{label} disabled hint missing while Keep Poly Shapes is selected: {hints:?}"
+            );
+            window.click(button);
+            window.frame(Vec::new());
+            assert!(
+                window.app.picker.is_none(),
+                "{label} must not open a picker in Keep Poly Shapes mode"
+            );
+            assert!(window.app.export.open);
+        }
+
+        // Export Vector UVs is enabled only in Keep Poly Shapes mode.
+        reset_pointer(&mut window);
+        let vector_button = hit_center(&window, "Export Vector UVs");
+        let hints = hover_texts(&mut window, vector_button);
+        assert!(
+            hints
+                .iter()
+                .any(|text| text.contains("Keep Poly Shapes. Choose a folder for uv.svg")),
+            "Keep Poly Shapes export hint missing: {hints:?}"
+        );
+        window.click(vector_button);
+        window.frame(Vec::new());
+        window.frame(Vec::new());
+        assert_eq!(
+            window.app.picker.as_ref().expect("picker").purpose(),
+            PickerPurpose::ExportVectorUvs
+        );
+        window.finish_picker(PickerOutcome::Cancelled);
+        window.frame(Vec::new());
+        window.frame(Vec::new());
+        assert!(window.app.export.open);
+        assert_eq!(
+            window.app.export.vector_export,
+            VectorExportMode::KeepPolyShapes
+        );
+
+        // Reopening keeps the remembered choice; Baked UVs re-enables GLB and
+        // disables Vector UVs until Keep Poly Shapes is selected again.
+        window.click(hit_center(&window, "Cancel export"));
+        window.frame(Vec::new());
+        assert!(!window.app.export.open);
+        window.click(hit_center(&window, "Export"));
+        window.frame(Vec::new());
+        assert_eq!(
+            window.app.export.vector_export,
+            VectorExportMode::KeepPolyShapes
+        );
+        reset_pointer(&mut window);
+        let glb = hit_center(&window, "Export GLB");
+        let hints = hover_texts(&mut window, glb);
+        assert!(
+            hints
+                .iter()
+                .any(|text| text.contains("GLB needs baked UVs")),
+            "reopened Keep Poly Shapes hint missing: {hints:?}"
+        );
+        let baked = hit_center(&window, "Baked UVs");
+        window.click(baked);
+        window.frame(Vec::new());
+        window.frame(Vec::new());
+        assert_eq!(window.app.export.vector_export, VectorExportMode::BakedUvs);
+        let texts = window.frame_text_rects(Vec::new());
+        assert!(
+            texts.iter().any(
+                |(text, _)| text.contains("Baked UVs writes fixed-resolution PNG texture maps")
+            ),
+            "Baked UVs description missing: {texts:?}"
+        );
+        reset_pointer(&mut window);
+        let vector_button = hit_center(&window, "Export Vector UVs");
+        let hints = hover_texts(&mut window, vector_button);
+        assert!(
+            hints.iter().any(|text| text.contains(
+                "Baked UVs is selected. Select Keep Poly Shapes to export editable SVG polygon shapes."
+            )),
+            "disabled Vector UVs hint in Baked UVs mode missing: {hints:?}"
+        );
+        window.click(vector_button);
+        window.frame(Vec::new());
+        assert!(
+            window.app.picker.is_none(),
+            "Vector UVs must not open a picker in Baked UVs mode"
+        );
+        reset_pointer(&mut window);
+        let glb = hit_center(&window, "Export GLB");
+        let hints = hover_texts(&mut window, glb);
+        assert!(
+            hints
+                .iter()
+                .any(|text| text.contains("Export the model, hair and paint to a .glb file.")),
+            "Baked UVs must restore the GLB hint: {hints:?}"
+        );
+        window.click(glb);
+        window.frame(Vec::new());
+        assert_eq!(
+            window.app.picker.as_ref().expect("GLB picker").purpose(),
+            PickerPurpose::ExportGlb
+        );
+        let glb_path = dir.join("baked.glb");
+        window.finish_picker(PickerOutcome::Chosen(glb_path.clone()));
+        window.frame(Vec::new());
+        window.frame(Vec::new());
+        assert_eq!(
+            window
+                .app
+                .export
+                .warning
+                .as_ref()
+                .expect("GLB warning")
+                .target,
+            simp_core::export_loss::ExportTarget::Glb
+        );
+        window.click(hit_center(&window, "Export anyway"));
+        window.frame(Vec::new());
+        window.frame(Vec::new());
+        assert!(window.app.export.warning.is_none());
+        assert!(!window.app.export.open);
+        let bytes = std::fs::read(&glb_path).expect("baked glb");
+        assert_eq!(&bytes[..4], b"glTF");
+        let pngs: Vec<&[u8]> = bytes
+            .windows(8)
+            .enumerate()
+            .filter_map(|(i, w)| (w == b"\x89PNG\r\n\x1a\n").then_some(&bytes[i..]))
+            .collect();
+        assert!(!pngs.is_empty(), "Baked UVs GLB embeds PNG maps");
+        for png in &pngs {
+            assert_eq!(u32::from_be_bytes(png[16..20].try_into().unwrap()), 64);
+        }
+        assert!(window.app.status.contains("exported "));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn export_dialog_fits_at_compact_sizes_with_vector_paint_choice() {
+        for size in [Vec2::new(720.0, 480.0), Vec2::new(390.0, 844.0)] {
+            let mut window = Window::with_cube_at(size);
+            window.app.run("paint.mode", json!({"mode": "vector"}));
+            window.app.run("paint.unwrap", json!({"resolution": 64}));
+            window.app.run(
+                "paint.shape.add",
+                json!({
+                    "channel": "base",
+                    "layer": 0,
+                    "shapes": [{
+                        "kind": "circle",
+                        "center": [0.5, 0.5],
+                        "radius": 0.1,
+                        "fill": {"type": "solid", "color": "#e8c547"},
+                        "opacity": 1.0
+                    }]
+                }),
+            );
+            window.click(hit_center(&window, "Export"));
+            window.frame(Vec::new());
+            window.frame(Vec::new());
+            assert!(window.app.export.open);
+            let bounds = Rect::from_min_size(Pos2::ZERO, size);
+            for (choice, note) in [
+                (
+                    "Baked UVs",
+                    "Baked UVs writes fixed-resolution PNG texture maps",
+                ),
+                (
+                    "Keep Poly Shapes",
+                    "Keep Poly Shapes writes a Vector UVs folder",
+                ),
+            ] {
+                window.frame(vec![egui::Event::PointerMoved(Pos2::new(4.0, 4.0))]);
+                window.time += 1.0;
+                window.frame(Vec::new());
+                let choice_at = hit_center(&window, choice);
+                assert!(
+                    bounds.contains(choice_at),
+                    "{choice} at {choice_at:?} is off screen at {size:?}"
+                );
+                window.click(choice_at);
+                window.frame(Vec::new());
+                window.frame(Vec::new());
+                let texts = window.frame_text_rects(Vec::new());
+                let (_, note_rect) = texts
+                    .iter()
+                    .find(|(text, _)| text.contains(note))
+                    .unwrap_or_else(|| panic!("missing {note:?} at {size:?}: {texts:?}"));
+                assert!(
+                    bounds.contains(note_rect.min) && bounds.contains(note_rect.max),
+                    "{choice} note at {note_rect:?} fits {size:?}"
+                );
+                for label in [
+                    "Baked UVs",
+                    "Keep Poly Shapes",
+                    "Quick card",
+                    "Full card",
+                    "Shader Bevy",
+                    "Shader WGSL",
+                    "Turntable",
+                    "Card angle",
+                    "Check card",
+                    "Export GLB",
+                    "Export OBJ",
+                    "Export card",
+                    "Export Vector UVs",
+                    "Cancel export",
+                ] {
+                    let rect = window
+                        .app
+                        .hits
+                        .iter()
+                        .find(|(name, _)| *name == label)
+                        .unwrap_or_else(|| panic!("missing {label} at {size:?}"))
+                        .1;
+                    assert!(
+                        bounds.contains(rect.min) && bounds.contains(rect.max),
+                        "{label} at {rect:?} is clipped at {size:?} in {choice} mode"
+                    );
+                }
+                let action_rects: Vec<Rect> = [
+                    "Check card",
+                    "Export GLB",
+                    "Export OBJ",
+                    "Export card",
+                    "Export Vector UVs",
+                    "Cancel export",
+                ]
+                .iter()
+                .map(|label| {
+                    window
+                        .app
+                        .hits
+                        .iter()
+                        .find(|(name, _)| name == label)
+                        .unwrap_or_else(|| panic!("missing {label} at {size:?}"))
+                        .1
+                })
+                .collect();
+                for i in 0..action_rects.len() {
+                    for j in i + 1..action_rects.len() {
+                        assert!(
+                            !action_rects[i].intersects(action_rects[j]),
+                            "action buttons overlap at {size:?} in {choice} mode: {:?}",
+                            action_rects
+                        );
+                    }
+                }
+                for text in [
+                    "Export the model as GLB or OBJ",
+                    "Card (shipped shader)",
+                    "Mesh reference",
+                    "Worst angle",
+                    "Limits: one static pose",
+                ] {
+                    let (_, rect) = texts
+                        .iter()
+                        .find(|(painted, _)| painted.contains(text))
+                        .unwrap_or_else(|| panic!("missing {text:?} at {size:?}: {texts:?}"));
+                    assert!(
+                        bounds.contains(rect.min) && bounds.contains(rect.max),
+                        "{text:?} at {rect:?} is clipped at {size:?} in {choice} mode"
+                    );
+                }
+            }
+            window.click(hit_center(&window, "Cancel export"));
+            window.frame(Vec::new());
+            assert!(!window.app.export.open);
+        }
+
+        // A short window keeps the content reachable with vertical scrolling.
+        let short = Vec2::new(720.0, 300.0);
+        let mut window = Window::with_cube_at(short);
+        window.click(hit_center(&window, "Export"));
+        window.frame(Vec::new());
+        window.frame(Vec::new());
+        assert!(window.app.export.open);
+        let bounds = Rect::from_min_size(Pos2::ZERO, short);
+        let cancel = hit_center(&window, "Cancel export");
+        assert!(
+            !bounds.contains(cancel),
+            "the short window should clip the actions before scrolling: {cancel:?}"
+        );
+        window.frame(vec![egui::Event::PointerMoved(Pos2::new(360.0, 150.0))]);
+        for _ in 0..20 {
+            window.frame(vec![wheel_with(
+                Vec2::new(0.0, -10.0),
+                egui::Modifiers::NONE,
+            )]);
+        }
+        window.frame(Vec::new());
+        let cancel = hit_center(&window, "Cancel export");
+        assert!(
+            bounds.contains(cancel),
+            "scrolling down should expose Cancel in the short window: {cancel:?}"
+        );
+        window.click(cancel);
+        window.frame(Vec::new());
+        assert!(!window.app.export.open);
     }
 
     fn open_card_warning(window: &mut Window, target: &Path) {

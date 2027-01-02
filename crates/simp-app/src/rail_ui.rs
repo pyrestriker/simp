@@ -84,7 +84,7 @@ impl App {
                 Tool::Draw,
                 icons::Icon::Draw,
                 "Draw",
-                "Draw on a face: line, rectangle, circle, arc or many-sided shape (polygon).",
+                "Draw on a face: line, rectangle, circle, arc, Bezier curve or many-sided shape (polygon).",
             ),
             (
                 Tool::Slice,

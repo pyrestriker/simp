@@ -477,10 +477,10 @@ ANIMATE_BONE_EDIT_Y = 178
 ANIMATE_TIMELINE_LEFT = 16
 ANIMATE_TIMELINE_SPAN = 1238
 # Scrub clicks use the hair lane (empty in this fixture), below the bone row.
-ANIMATE_TIMELINE_Y = 620
+ANIMATE_TIMELINE_Y = 612
 # Key-dot drags start on the bone row itself.
-ANIMATE_KEY_DRAG_Y = 613
-ANIMATE_PRESET_Y = 552
+ANIMATE_KEY_DRAG_Y = 604
+ANIMATE_PRESET_Y = 536
 ANIMATE_PRESET_IDLE_X = 493
 ANIMATE_PRESET_WALK_X = 529
 ANIMATE_PRESET_RUN_X = 567
@@ -511,11 +511,12 @@ MOBILE_CASES = (
         "height": 844,
         "screenshot_base": 43,
         "scrub_y": 577,
-        "timeline_y": 566,
+        "timeline_y": 555,
         "marker_start_scrub_y": 577,
         "marker_start_row1_y": 616,
         "marker_scrub_y": 592,
-        "marker_flag_y": 564,
+        "marker_flag_y": 543,
+        "cancel_y": 591,
         "marker_row1_y": 631,
         "marker_row2_y": 671,
         "marker_field_x": 94,
@@ -526,19 +527,20 @@ MOBILE_CASES = (
         "scroll_from_y": 175,
         "scroll_to_y": 290,
         "reset_pose_x": 148,
-        "reset_pose_y": 418,
+        "reset_pose_y": 396,
     },
     {
         "name": "landscape",
         "width": 844,
         "height": 390,
         "screenshot_base": 48,
-        "scrub_y": 257,
-        "timeline_y": 246,
-        "marker_start_scrub_y": 257,
+        "scrub_y": 246,
+        "timeline_y": 235,
+        "marker_start_scrub_y": 246,
         "marker_start_row1_y": 297,
-        "marker_scrub_y": 257,
-        "marker_flag_y": 229,
+        "marker_scrub_y": 246,
+        "marker_flag_y": 207,
+        "cancel_y": 257,
         "marker_row1_y": 297,
         "marker_row2_y": 297,
         "marker_field_x": 92,
@@ -547,9 +549,9 @@ MOBILE_CASES = (
         "marker_minus_x": 518,
         "scrollbar_x": 830,
         "scroll_from_y": 68,
-        "scroll_to_y": 105,
+        "scroll_to_y": 90,
         "reset_pose_x": 627,
-        "reset_pose_y": 56,
+        "reset_pose_y": 88,
     },
 )
 
@@ -5690,7 +5692,7 @@ def run_mobile_touch_cases(client, timeout, screenshots):
         # timeline (below the marker flag band), and release. This cancels
         # without Escape.
         cancel_x = width - 56
-        cancel_y = case["marker_flag_y"] + 28
+        cancel_y = case["cancel_y"]
         touch_drag(
             client,
             x_at(20.0 / 24.0),

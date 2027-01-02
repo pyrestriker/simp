@@ -6,27 +6,27 @@ Build from the repository root:
 ./packaging/build-appimage.sh
 ```
 
-The script writes `dist/SIMP-0.1.0-x86_64.AppImage`, its `.sha256` checksum and
+The script writes `dist/SIMP-0.1.1-x86_64.AppImage`, its `.sha256` checksum and
 a copy of this note. It downloads appimagetool, linuxdeploy and the AppImage
 runtime into `target/appimage-tools` on the first run.
 
 ## Run
 
 ```sh
-chmod +x dist/SIMP-0.1.0-x86_64.AppImage
-./dist/SIMP-0.1.0-x86_64.AppImage
+chmod +x dist/SIMP-0.1.1-x86_64.AppImage
+./dist/SIMP-0.1.1-x86_64.AppImage
 ```
 
 If FUSE is not available, run:
 
 ```sh
-APPIMAGE_EXTRACT_AND_RUN=1 ./dist/SIMP-0.1.0-x86_64.AppImage
+APPIMAGE_EXTRACT_AND_RUN=1 ./dist/SIMP-0.1.1-x86_64.AppImage
 ```
 
 Verify the download:
 
 ```sh
-cd dist && sha256sum -c SIMP-0.1.0-x86_64.AppImage.sha256
+cd dist && sha256sum -c SIMP-0.1.1-x86_64.AppImage.sha256
 ```
 
 The AppImage is for x86_64 Linux desktops. It needs GLIBC 2.35 or newer
@@ -44,10 +44,10 @@ because the `bwrap` sandbox blocks FUSE mounts; direct FUSE launch on Ubuntu
 ## CLI examples
 
 ```sh
-./dist/SIMP-0.1.0-x86_64.AppImage --version
-./dist/SIMP-0.1.0-x86_64.AppImage cmd mesh.add_primitive '{"primitive":"cube"}'
-./dist/SIMP-0.1.0-x86_64.AppImage check model.simp
-./dist/SIMP-0.1.0-x86_64.AppImage --open model.simp
+./dist/SIMP-0.1.1-x86_64.AppImage --version
+./dist/SIMP-0.1.1-x86_64.AppImage cmd mesh.add_primitive '{"primitive":"cube"}'
+./dist/SIMP-0.1.1-x86_64.AppImage check model.simp
+./dist/SIMP-0.1.1-x86_64.AppImage --open model.simp
 ```
 
 ## MCP
@@ -61,7 +61,7 @@ printf '%s\n' \
   '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
   '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
   '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
-  | ./dist/SIMP-0.1.0-x86_64.AppImage mcp
+  | ./dist/SIMP-0.1.1-x86_64.AppImage mcp
 ```
 
 Link the AppImage as `simp` on `PATH` to use it with the plugin in

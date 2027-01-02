@@ -63,17 +63,17 @@ Render a saved document headlessly with `./target/debug/simp shot file.simp
 --view iso --out shot.png`.
 
 Build the x86_64 AppImage with `./packaging/build-appimage.sh`; it writes
-`dist/SIMP-0.1.0-x86_64.AppImage`, its `.sha256` checksum and `dist/README.md`
+`dist/SIMP-0.1.1-x86_64.AppImage`, its `.sha256` checksum and `dist/README.md`
 (copied from `packaging/README.md`). The first run downloads appimagetool,
 linuxdeploy and the AppImage runtime into `target/appimage-tools`. The AppImage
 uses `packaging/simp.desktop` and `packaging/simp-{128,256,512}.png` and keeps
 X11, Wayland, xkbcommon and GPU drivers on the host. Test it with
-`./dist/SIMP-0.1.0-x86_64.AppImage --version`, a GUI run under Xvfb or headless
+`./dist/SIMP-0.1.1-x86_64.AppImage --version`, a GUI run under Xvfb or headless
 KWin (`kwin_wayland --virtual`), a `simp mcp` JSON-RPC session (see
 `packaging/README.md`) and `sha256sum -c`; use `APPIMAGE_EXTRACT_AND_RUN=1` when
 FUSE is not available. The GUI and MCP session were also verified in an Ubuntu
 22.04 rootfs (glibc 2.35) with Xvfb and Mesa lavapipe; repeat that check with
-`./packaging/check-ubuntu2204.sh` (the 2026-12-26 rebuild passed it too). The
+`./packaging/check-ubuntu2204.sh` (the v0.1.1 release build passed it too). The
 script uses
 `APPIMAGE_EXTRACT_AND_RUN=1` because `bwrap` blocks FUSE mounts, so direct FUSE
 launch on Ubuntu 22.04 outside a sandbox is not covered.
@@ -84,8 +84,8 @@ Build the x86_64 Windows EXE from x86_64 Linux with
 script checks the tools first, installs the target and `cargo-xwin` if
 missing, wraps `clang` as `clang-cl` when needed, and links the static MSVC
 CRT with `-C target-feature=+crt-static` so the EXE needs no VC++
-Redistributable DLLs). It writes `dist/SIMP-0.1.0-windows-x86_64.exe`, its
-`.sha256` and `dist/README-windows.md`. Wine test recipe (2026-12-29): use the
+Redistributable DLLs). It writes `dist/SIMP-0.1.1-windows-x86_64.exe`, its
+`.sha256` and `dist/README-windows.md`. Wine test recipe (2027-01-02): use the
 Lutris Wine-GE runner
 (`~/.local/share/lutris/runners/wine/wine-ge-8-26-x86_64/bin/wine64`) with a
 private `WINEPREFIX` under `/tmp` and `WINEDLLOVERRIDES=mscoree,mshtml=`;
@@ -117,12 +117,17 @@ See `MAP.md` for the latest verified test count and state.
 - Shapes-only Vector paint core (`simp-core/src/paint/vector.rs`), `.simp`
   save/load, 64..=8192 Vector bakes, commands (`paint.mode`,
   `paint.shape.add`/`update`/`remove`/`pick`, `io.export_vector_uvs`), the
-  Vector UVs folder export (`simp-core/src/vector_export.rs`), the first-open
+  Vector UVs folder export (`simp-core/src/vector_export.rs`), the Export
+  dialog Vector paint choice (`Baked UVs` / `Keep Poly Shapes`), the first-open
   Pixel/Vector chooser and live GUI Vector tools/UV preview are built. Pixel
   and Vector are exclusive modes; both use 6 channels × 3 layers. Vector UVs
   export needs unwrapped Vector paint and follows the shared preflight.
   Validation, gradient/blend/coverage/bleed pixel tests, a headless egui test
-  for the disabled hint, folder picker and shared loss warning, nine headless
+  for the disabled hint, folder picker and shared loss warning, the Export
+  dialog Baked UVs / Keep Poly Shapes headless test, the Export dialog compact
+  fit test at 720×480 and 390×844 (including non-overlapping action buttons
+  and short-window scroll fallback, plus a live Xvfb check at 1280×800, 720×480
+  and 390×844), nine headless
   egui tests for the chooser, Vector tools, shelf controls, shortcuts, live
   drag previews, UV preview, island-only Brush/Select drags and odd polygon
   edge placement, and a `paint_ui` channel-hash unit test cover that path.
@@ -143,11 +148,14 @@ See `MAP.md` for the latest verified test count and state.
   document has one; bad names, colour keys, colours, unsupported patterns,
   conflicting modes and content mode locks fail before generating. Omitted
   colours and pattern use the recipe defaults. Paint applies only to the new
-  faces. Solid paints each face region flat. Stripe and spot patterns keep the
-  same colours and paint smooth shapes across faces: Pixel samples the 3D
-  pattern per texel with 2×2 antialiasing; Vector adds editable clipped stripe
-  bands and 32-sided round spots over opaque base polygons (all 77 high-poly
-  kinds stay within the Vector shape limits). Empty documents unwrap at
+  faces. Solid paints each face region flat. Patterned recipes (stripes,
+  spots, checker, scales, waves and chevrons) keep the recipe colours and
+  paint smooth shapes across faces: Pixel resolves the same 4×4 in-chart
+  subpixel grid as Vector, each subsample on the face triangle that owns it,
+  including partial-chart border texels; Vector adds editable clipped stripe,
+  wave and chevron bands, checker cells and 32-sided round-spot and scale
+  polygons over opaque base polygons (all 77 high-poly kinds stay within the
+  Vector shape limits). Empty documents unwrap at
   1024 px and paint in one undo step; append keeps old paint and packs new
   faces, and patterns use the generated shape's own coordinates so placement
   does not shift them. The Generator panel has a Paint

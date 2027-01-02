@@ -15,7 +15,7 @@ A desktop tool to make low-poly 3D models by hand. Five work modes in one window
 
 | Mode | Purpose | Tools |
 | --- | --- | --- |
-| **Model** | Exact shape control, SketchUp style | 5 primitives, push/pull, draw on a face (line, rectangle, circle, arc), then push it out, bevel its edge or cut along it; inset, bevel, loop cut, delete/merge, mirror; inference snap (endpoint, midpoint, edge, face, axis) plus grid snap |
+| **Model** | Exact shape control, SketchUp style | 5 primitives, push/pull, draw on a face (line, rectangle, circle, arc, Bezier curve), then push it out, bevel its edge or cut along it; inset, bevel, loop cut, delete/merge, mirror; inference snap (endpoint, midpoint, edge, face, axis) plus grid snap |
 | **Sculpt** | Shape the surface by hand | 6 brushes on a fixed mesh (Blender's set, Wings3D's no-remesh rule), falloff curves, pressure, symmetry, mask, brush over a selection |
 | **Paint** | Color and surface detail | UV layers, 6 channels (base, roughness, metalness, height, occlusion, emissive), brush, fill, eraser, blend modes |
 | **Animate** | Bones and basic motion | auto-bone, weight paint, pose, preset clips (idle, walk, run, talk, wave), keyframes and timeline, playback |
@@ -99,7 +99,7 @@ row goes to `BACKLOG.md` and waits.
 
 | Area | Must-have in v1 | Backlog |
 | --- | --- | --- |
-| Model | 6 primitives (cube, plane, cylinder, cone, icosphere, quad sphere); **push/pull**; **draw a line, rectangle, circle or arc on a face or across several faces**, then push/pull it, bevel its edge or cut along it; inset, bevel, loop cut, delete/merge, mirror; move/rotate/scale; **inference snap** (endpoint, midpoint, on-edge, on-face, axis lock) plus grid snap; click, box, loop, ring, grow/shrink and linked selection | Torus, UV sphere, booleans, align/distribute, non-planar drawn loops, follow-me sweep, guides and tape measure, groups, manual UV editor, modifier stack |
+| Model | 6 primitives (cube, plane, cylinder, cone, icosphere, quad sphere); **push/pull**; **draw a line, rectangle, circle, arc or Bezier curve on a face or across several faces**, then push/pull it, bevel its edge or cut along it; inset, bevel, loop cut, delete/merge, mirror; move/rotate/scale; **inference snap** (endpoint, midpoint, on-edge, on-face, axis lock) plus grid snap; click, box, loop, ring, grow/shrink and linked selection | Torus, UV sphere, booleans, align/distribute, non-planar drawn loops, follow-me sweep, guides and tape measure, groups, manual UV editor, modifier stack |
 | Smooth | Soft normals, Taubin smooth, bevel, Catmull-Clark levels 0–3 | More subdivision schemes |
 | Sculpt | 6 brushes (Draw, Grab, Smooth, Flatten, Pinch, Crease), 5 falloff curves, pressure, X/Y/Z symmetry, mask, brush over a selection | Separate inflate brush, clay strips, alpha stamps, dynamic remesh |
 | Paint | Auto unwrap, 3 layers, base/rough/metal/height, brush/fill/erase, 1k default, 2k max, bump shading | Manual seams, 4k, smudge/blur, adjustment layers, hand-painted normal maps |
@@ -274,7 +274,7 @@ Rules that keep it calm:
 - The bottom shelf uses wrapped rows with no scrolling: one row when it fits,
   more rows down to the 720 px minimum width, and a panel at least 40 px tall
   that grows to fit its content. Its content follows the mode: line, rectangle,
-  circle and arc next to the primitives and edit ops in Model, 6 brushes in
+  circle, arc and Bezier curve next to the primitives and edit ops in Model, 6 brushes in
   Sculpt, color and channel row in Paint, bone, pose and clip controls in
   Animate, and comb, clump, trim and brush controls in Hair.
 - First run: empty viewport, four buttons in the middle (Cube, Sphere, Cylinder,
@@ -318,7 +318,7 @@ panic in tests, a log + rollback in release.
 | Group | Tools |
 | --- | --- |
 | Primitives | Cube, plane, cylinder, cone, icosphere, quad sphere. Torus and UV sphere are backlog |
-| Draw | Line, rectangle, circle, arc, free polyline. Drawn on a face plane or on the ground. May cross face edges; every face it touches is split. Ends as a filled region, a cut, or an edge to bevel |
+| Draw | Line, rectangle, circle, arc, cubic Bezier curve, free polyline. Drawn on a face plane or on the ground. May cross face edges; every face it touches is split. Ends as a filled region, a cut, or an edge to bevel. A Bezier curve is sampled into 3–64 straight mesh edges |
 | Push/pull | Extrude a drawn region or a picked face. Drag, or type the distance for an exact value. A region spread over faces at different angles moves each face along its own normal and miters the shared edge |
 | Cut | Split along a drawn line: every face the line crosses becomes two, and both sides stay |
 | Edit | Extrude (faces/edges), inset, bevel (width + segments), loop cut, delete (verts/edges/faces), merge by distance, mirror (X/Y/Z, with or without weld) |
@@ -334,7 +334,7 @@ on a face, then push, cut or bevel what you drew.
 
 | Step | What you do | Command |
 | --- | --- | --- |
-| Draw | Pick line, rectangle, circle or arc, click a face, move, click again. A typed value is exact (`0.3,0.3` for a rectangle) | `mesh.draw` with shape, plane and points |
+| Draw | Pick line, rectangle, circle, arc or Bezier curve, click a face, move, click again (a Bezier curve takes four clicks: start, two handles, end). A typed value is exact (`0.3,0.3` for a rectangle) | `mesh.draw` with shape, plane and points |
 | Close | The loop becomes a region. Every face it touches is split and the loop edges are inserted; nothing is covered | `mesh.split_face` |
 | Push | Pull the new region out or push it in; type a distance to be exact | `mesh.push_pull`, the same op as extrude |
 | Cut | Draw a line across one or more faces, split along it, keep both sides | `mesh.cut` |
@@ -479,15 +479,15 @@ push/pull path, so a script can build the same shape a person draws:
 #[precondition("doc.objects.len() == 1")]
 pub struct Draw {
     #[param(default = "rect")]
-    pub shape: Shape,          // line | rect | circle | arc | polyline
+    pub shape: Shape,          // line | rect | circle | arc | bezier | polyline
     #[param(unit = "m")]
     pub plane_origin: Vec3,
     #[param(unit = "m", default = [0.0, 1.0, 0.0])]
     pub plane_normal: Vec3,
     #[param(unit = "m", min_items = 2)]
-    pub points: Vec<Vec3>,     // two corners for rect, the loop for polyline
+    pub points: Vec<Vec3>,     // corners, centre/handles, or the loop for polyline
     #[param(range = 3..=64, default = 8)]
-    pub segments: u8,          // circle and arc only
+    pub segments: u8,          // circle, arc and Bezier only
     #[param(default = true)]
     pub close: bool,
 }
@@ -568,11 +568,11 @@ entry has the same keys, so a generator has nothing to special-case:
   "commands": [
     {
       "id": "mesh.draw",
-      "title": "Draw a line, rectangle, circle or arc on a face or on the ground",
+      "title": "Draw a line, rectangle, circle, arc or Bezier curve on a face or on the ground",
       "undo": "delta",
       "preconditions": ["doc.objects.len() == 1"],
       "params": {
-        "shape":        {"type": "string", "enum": ["line", "rect", "circle", "arc", "polyline"], "default": "rect"},
+        "shape":        {"type": "string", "enum": ["line", "rect", "circle", "arc", "bezier", "polyline"], "default": "rect"},
         "plane_origin": {"type": "vec3", "unit": "m"},
         "plane_normal": {"type": "vec3", "unit": "m", "default": [0, 1, 0]},
         "points":       {"type": "vec3[]", "unit": "m", "min_items": 2},
@@ -1328,9 +1328,13 @@ four commands below are in, so a script can build what a person draws.
    Each crossed face is split as a small planar graph, and the pieces keep the
    face's winding. New corners on a shared edge are sewn into the neighbour, so
    no T-junction is left. A loop inside a face gets two bridges to its border.
-2. ✅ `mesh.draw`: line, rectangle, circle, arc and polyline on a plane. Circle
-   and arc become polygons of 3-64 segments. It builds the loop, then runs the
-   same split as `mesh.split_face`, and leaves the drawn region selected.
+2. ✅ `mesh.draw`: line, rectangle, circle, arc, cubic Bezier curve and
+   polyline on a plane. Circle and arc become polygons of 3-64 segments; a
+   Bezier curve samples into 3-64 straight mesh edges (`points` are exactly
+   four: start, two handles and end; `close: true` adds one straight closing
+   edge). It builds
+   the loop, then runs the same split as `mesh.split_face`, and leaves the
+   drawn region selected.
 3. ✅ `mesh.push_pull`: a face or a region, along the region normal or along each
    face's own normal. The miter puts a shared corner on the moved planes, and a
    flat region is a plain extrude.

@@ -1,7 +1,7 @@
 {
   "name": "simp",
   "displayName": "SIMP",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "SIMP (Simple Integrated Modeling Program): deterministic low-poly modelling skill and MCP tools for AI agents.",
   "author": {
     "name": "SIMP contributors"

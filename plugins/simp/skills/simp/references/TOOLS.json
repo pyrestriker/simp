@@ -186,8 +186,39 @@
           "type": "string"
         },
         "paint": {
-          "description": "Optional generated paint: true, false, or an object with mode (pixel or vector), colors (object mapping the generator colour keys such as leaves, trunk and fruit to #rrggbb), and pattern (solid, stripes or spots; only patterns the kind offers). Omitted or false adds no paint. When enabled, mode defaults to paint_mode or the current mode and fails if no mode is set. Omitted colors and pattern use the recommended defaults for the kind. Solid paints each face region flat; stripe and spot patterns paint smooth shapes that continue across faces (Pixel samples the 3D pattern per texel with antialiasing; Vector adds editable clipped stripe and round-spot polygons). Existing paint on earlier faces stays unchanged. When the mesh has no active paint, it is unwrapped at 1024 px and only the new faces are painted",
-          "type": "object"
+          "description": "Optional generated paint: false or omitted adds no paint; true uses the recommended colours and pattern. An object accepts mode, colors and pattern: mode is pixel or vector; colors maps the kind's three colour keys to #rrggbb colours (for example bushy_tree uses leaves, trunk and fruit, and mushroom uses cap, stem and spots); pattern is one of solid, stripes, spots, checker, scales, waves or chevrons (aliases bands, checks, shingles, wave and chevron; only patterns the kind offers). When enabled, mode defaults to paint_mode or the current mode and fails if no mode is set. Omitted colors and pattern use the recommended defaults for the kind. Solid paints each face region flat; patterned recipes paint smooth shapes that continue across faces (Pixel samples the 4x4 in-chart grid; Vector adds editable clipped polygons over the opaque face colours). Existing paint on earlier faces stays unchanged. When the mesh has no active paint, it is unwrapped at 1024 px and only the new faces are painted",
+          "properties": {
+            "colors": {
+              "additionalProperties": {
+                "pattern": "^#[0-9a-fA-F]{6}$",
+                "type": "string"
+              },
+              "description": "Optional map from the generator kind's colour keys to #rrggbb colour strings. Each kind has three keys; for example bushy_tree uses leaves, trunk and fruit, mushroom uses cap, stem and spots, and plant uses leaves, stem and blossom. Unknown keys fail and list the valid keys; omitted keys use the kind defaults",
+              "type": "object"
+            },
+            "mode": {
+              "description": "Optional paint mode; must agree with paint_mode when both are given",
+              "enum": [
+                "pixel",
+                "vector"
+              ],
+              "type": "string"
+            },
+            "pattern": {
+              "description": "Optional recipe pattern; only patterns the kind offers work. Accepted aliases are bands (stripes), checks (checker), shingles (scales), wave (waves) and chevron (chevrons); omitted uses the kind's recommended pattern",
+              "enum": [
+                "solid",
+                "stripes",
+                "spots",
+                "checker",
+                "scales",
+                "waves",
+                "chevrons"
+              ],
+              "type": "string"
+            }
+          },
+          "type": "bool or object"
         },
         "paint_mode": {
           "description": "Optional paint mode for generated paint. Uses the current mode when omitted; when no mode is set, a generator that adds paint fails without it. A bad name or a mode change with paint content fails before generating. Without paint, the mode still changes only when paint is empty; use paint.mode or paint_mode with paint enabled",
@@ -265,6 +296,56 @@
         "selection has faces"
       ],
       "title": "Inset the selected faces by thickness metres",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "bridge_distance": 0.25,
+        "id": "mesh.auto_mesh",
+        "poly": "quads",
+        "smooth": true,
+        "smooth_iterations": 2
+      },
+      "id": "mesh.auto_mesh",
+      "params": {
+        "bridge_distance": {
+          "default": 0.25,
+          "description": "Largest surface gap in metres between facing faces of two pieces that a bridge may span. Raise it when the selected objects are farther apart than the bridge distance",
+          "range": [
+            0.0010000000474974513,
+            10.0
+          ],
+          "type": "float",
+          "unit": "m"
+        },
+        "poly": {
+          "default": "quads",
+          "description": "Preferred poly type for the merged shape: quads keeps quads where they stay planar and splits bent quads into triangles; tris triangulates every face of the merged shape",
+          "enum": [
+            "tris",
+            "quads"
+          ],
+          "type": "string"
+        },
+        "smooth": {
+          "default": true,
+          "description": "Taubin smooth the new bridge joint vertices without shrinking the shapes",
+          "type": "bool"
+        },
+        "smooth_iterations": {
+          "default": 2,
+          "description": "Taubin smoothing passes on the new bridge joint vertices; used when smooth is true",
+          "range": [
+            1,
+            8
+          ],
+          "type": "int"
+        }
+      },
+      "preconditions": [
+        "selection touches at least two separate pieces"
+      ],
+      "title": "Auto-mesh the selected pieces into one shape across gaps up to bridge distance metres, with optional smoothing and a tris or quads preference",
       "undo": "snapshot"
     },
     {
@@ -514,7 +595,7 @@
       "params": {
         "close": {
           "default": true,
-          "description": "Join the last point to the first for line and polyline; ignored by rect, circle and arc. Default true: a two-point line needs close false, because a closed path needs at least three points",
+          "description": "Join the last point to the first for line, polyline and bezier (a closed bezier adds one straight edge from end to start); ignored by rect, circle and arc. Default true: a two-point line needs close false, because a closed path needs at least three points",
           "type": "bool"
         },
         "plane_normal": {
@@ -523,7 +604,7 @@
             1.0,
             0.0
           ],
-          "description": "Plane normal; used by rect, circle and arc. Line and polyline do not check points against it, but it must be non-zero",
+          "description": "Plane normal; used by rect, circle, arc and bezier. Line and polyline do not check points against it, but it must be non-zero",
           "type": "vec3"
         },
         "plane_origin": {
@@ -532,19 +613,19 @@
             0.0,
             0.0
           ],
-          "description": "A point on the drawing plane; used by rect, circle and arc (line and polyline do not check points against it)",
+          "description": "A point on the drawing plane; used by rect, circle, arc and bezier (line and polyline do not check points against it)",
           "type": "vec3",
           "unit": "m"
         },
         "points": {
-          "description": "World points in metres. Rect, circle and arc points must lie on the plane; line and polyline can cross several faces. A closed shape (rect, circle, or line/polyline with close true) leaves the new faces inside it selected; an open line or arc leaves the new faces it cut selected",
+          "description": "World points in metres. Rect, circle, arc and bezier points must lie on the plane; line and polyline can cross several faces. A closed shape (rect, circle, or line/polyline/bezier with close true) leaves the new faces inside it selected; an open line, arc or bezier leaves the new faces it cut selected",
           "min_items": 2,
           "type": "vec3[]",
           "unit": "m"
         },
         "segments": {
           "default": 8,
-          "description": "Circle sides or arc steps",
+          "description": "Circle sides, arc steps or Bezier steps",
           "range": [
             3,
             64
@@ -558,12 +639,13 @@
         },
         "shape": {
           "default": "rect",
-          "description": "line: two points with close false (or three or more points with close true); rect: two opposite corners; circle: centre and one rim point; arc: centre, start point and end point; polyline: points in order",
+          "description": "line: two points with close false (or three or more points with close true); rect: two opposite corners; circle: centre and one rim point; arc: centre, start point and end point; bezier: exactly four points, start, two handles and end point (sampled into straight edges); polyline: points in order",
           "enum": [
             "line",
             "rect",
             "circle",
             "arc",
+            "bezier",
             "polyline"
           ],
           "type": "string"
@@ -572,7 +654,261 @@
       "preconditions": [
         "mesh has faces"
       ],
-      "title": "Draw a line, rectangle, circle, arc or polyline on a face and split it; closed shapes select the drawn region",
+      "title": "Draw a line, rectangle, circle, arc, Bezier curve or polyline on a face and split it; closed shapes select the drawn region",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "closed": false,
+        "color": "#ff3746",
+        "face": 4,
+        "id": "surface.curve.add",
+        "points": [
+          [
+            -0.3,
+            0.0
+          ],
+          [
+            -0.1,
+            0.35
+          ],
+          [
+            0.1,
+            -0.35
+          ],
+          [
+            0.3,
+            0.0
+          ]
+        ],
+        "width": 4.0
+      },
+      "id": "surface.curve.add",
+      "params": {
+        "closed": {
+          "default": false,
+          "description": "Join the end point to the start point with a straight closing edge; the closing edge must also stay inside the face",
+          "type": "bool"
+        },
+        "color": {
+          "default": "#ff3746",
+          "description": "Optional line colour as #rrggbb for this curve; used when no surface curve style keys exist",
+          "type": "string"
+        },
+        "face": {
+          "description": "Face index that owns the curve; no mesh topology changes",
+          "range": [
+            0,
+            4294967295
+          ],
+          "type": "int"
+        },
+        "points": {
+          "description": "Exactly four [u, v] control points in face-local coordinates: start, two handles and end. The frame origin is the face centroid, u runs along the face's first edge and v is face normal cross u. The sampled curve must stay inside that face",
+          "min_items": 4,
+          "type": "vec2[]"
+        },
+        "width": {
+          "default": 4.0,
+          "description": "Optional line width in pixels for this curve; used when no surface curve style keys exist",
+          "range": [
+            0.0,
+            1024.0
+          ],
+          "type": "float",
+          "unit": "px"
+        }
+      },
+      "preconditions": [
+        "the face exists and the curve stays on that face"
+      ],
+      "title": "Add a cubic Bezier curve on one face in face-local coordinates without splitting the mesh",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "id": "surface.curve.remove",
+        "params": {
+          "id": 1
+        }
+      },
+      "id": "surface.curve.remove",
+      "params": {
+        "id": {
+          "description": "Stable surface curve id returned by surface.curve.add",
+          "type": "int"
+        }
+      },
+      "preconditions": [
+        "a surface curve with that id exists"
+      ],
+      "title": "Remove a surface curve by id",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "id": "surface.curve.set_style",
+        "params": {
+          "color": "#ff3746",
+          "id": 1,
+          "width": 10.0
+        }
+      },
+      "id": "surface.curve.set_style",
+      "params": {
+        "color": {
+          "description": "Optional line colour as #rrggbb; omitted keeps the curve's colour",
+          "type": "string"
+        },
+        "id": {
+          "description": "Stable surface curve id returned by surface.curve.add",
+          "type": "int"
+        },
+        "width": {
+          "description": "Optional line width in pixels; omitted keeps the curve's width",
+          "range": [
+            0.0,
+            1024.0
+          ],
+          "type": "float",
+          "unit": "px"
+        }
+      },
+      "preconditions": [
+        "a surface curve with that id exists"
+      ],
+      "title": "Set a surface curve's own colour and pixel width",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "id": "surface.curve.bake"
+      },
+      "id": "surface.curve.bake",
+      "params": {},
+      "preconditions": [
+        "at least one surface curve exists",
+        "every curve can split its face"
+      ],
+      "title": "Bake all surface curves into mesh edges and clear them and their style keys, so push/pull and bevel run again",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "color": "#ff3746",
+        "id": "surface.curve.set_key",
+        "opacity": 1.0,
+        "time": 4.0,
+        "visible": true,
+        "width": 10.0
+      },
+      "id": "surface.curve.set_key",
+      "params": {
+        "color": {
+          "description": "Optional line colour as #rrggbb; interpolates between keys",
+          "type": "string"
+        },
+        "opacity": {
+          "description": "Optional line opacity; fades between keys",
+          "range": [
+            0.0,
+            1.0
+          ],
+          "type": "float"
+        },
+        "time": {
+          "range": [
+            0.0,
+            600.0
+          ],
+          "type": "float",
+          "unit": "s"
+        },
+        "visible": {
+          "description": "Optional visible flag; false hides every surface curve from this key onward",
+          "type": "bool"
+        },
+        "width": {
+          "description": "Optional line width in pixels; interpolates between keys",
+          "range": [
+            0.0,
+            1024.0
+          ],
+          "type": "float",
+          "unit": "px"
+        }
+      },
+      "preconditions": [
+        "at least one surface curve exists"
+      ],
+      "title": "Set or replace a surface curve style key at a time in seconds: visibility, opacity, colour and pixel width",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "id": "surface.curve.remove_key",
+        "time": 4.0
+      },
+      "id": "surface.curve.remove_key",
+      "params": {
+        "time": {
+          "range": [
+            0.0,
+            600.0
+          ],
+          "type": "float",
+          "unit": "s"
+        }
+      },
+      "preconditions": [
+        "a surface curve style key exists within 0.05 s of time"
+      ],
+      "title": "Remove the surface curve style key nearest a time in seconds",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "from": 0.0,
+        "id": "surface.curve.move_key",
+        "to": 1.0
+      },
+      "id": "surface.curve.move_key",
+      "params": {
+        "from": {
+          "description": "Current key time to find; the nearest key within 0.05 s moves",
+          "range": [
+            0.0,
+            600.0
+          ],
+          "type": "float",
+          "unit": "s"
+        },
+        "to": {
+          "description": "New key time; a key already within 0.0001 s at this time is replaced",
+          "range": [
+            0.0,
+            600.0
+          ],
+          "type": "float",
+          "unit": "s"
+        }
+      },
+      "preconditions": [
+        "a surface curve style key exists within 0.05 s of from"
+      ],
+      "title": "Retime the nearest surface curve style key within 0.05 s of from to to, replacing a key at the target time",
+      "undo": "snapshot"
+    },
+    {
+      "example": {
+        "id": "surface.curve.clear_keys"
+      },
+      "id": "surface.curve.clear_keys",
+      "params": {},
+      "preconditions": [
+        "surface curve style keys exist"
+      ],
+      "title": "Clear every surface curve style key",
       "undo": "snapshot"
     },
     {
@@ -3106,7 +3442,7 @@
         }
       },
       "preconditions": [],
-      "title": "Export mesh triangles and hair ribbons as GLB or OBJ + MTL",
+      "title": "Export mesh triangles and hair ribbons as GLB or OBJ + MTL, baking paint to PNG maps",
       "undo": "none"
     },
     {
@@ -3184,7 +3520,7 @@
       "preconditions": [
         "Vector paint is unwrapped"
       ],
-      "title": "Export Vector UVs as SVG layers, a manifest and a preview folder",
+      "title": "Export Vector UVs as editable SVG poly shapes and a manifest folder",
       "undo": "none"
     },
     {

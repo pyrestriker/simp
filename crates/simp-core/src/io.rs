@@ -21,6 +21,7 @@ use glam::{Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
 use crate::camera::CameraTrack;
+use crate::curve::{SurfaceCurveTrack, SurfaceCurves};
 use crate::hair::{Guide, Hair, HairSettings, HairTrack, MAX_GUIDES};
 use crate::marker::MarkerTrack;
 use crate::mesh::{DEFAULT_SHADE_ANGLE_DEG, EdgeId, FaceId, Mesh, Mode, Selection, VertId};
@@ -107,6 +108,113 @@ pub struct DocFile {
     /// Optional named timeline markers for animation sections.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub markers: Option<MarkersFile>,
+    /// Optional cubic Bezier curves stored in face-local coordinates.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub surface_curves: Vec<SurfaceCurveFile>,
+    /// Optional document-wide animated style for surface curves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface_curve_animation: Option<SurfaceCurveAnimationFile>,
+}
+
+/// One surface curve on disk: one face, four face-local control points, and
+/// its own line colour and width.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SurfaceCurveFile {
+    pub id: u32,
+    pub face: u32,
+    pub points: [[f32; 2]; 4],
+    #[serde(default)]
+    pub closed: bool,
+    #[serde(default = "default_surface_curve_color")]
+    pub color: [u8; 3],
+    #[serde(default = "default_surface_curve_width")]
+    pub width: f32,
+}
+
+/// One surface-curve style key in a saved file.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SurfaceCurveKeyFile {
+    pub time: f32,
+    #[serde(default = "yes")]
+    pub visible: bool,
+    #[serde(default = "opaque")]
+    pub opacity: f32,
+    #[serde(default = "default_surface_curve_color")]
+    pub color: [u8; 3],
+    #[serde(default = "default_surface_curve_width")]
+    pub width: f32,
+}
+
+/// Animated surface-curve style track on disk.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SurfaceCurveAnimationFile {
+    #[serde(default)]
+    pub keys: Vec<SurfaceCurveKeyFile>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn opaque() -> f32 {
+    1.0
+}
+
+fn default_surface_curve_color() -> [u8; 3] {
+    crate::curve::DEFAULT_SURFACE_CURVE_COLOR
+}
+
+fn default_surface_curve_width() -> f32 {
+    crate::curve::DEFAULT_SURFACE_CURVE_WIDTH
+}
+
+impl SurfaceCurveAnimationFile {
+    fn from_track(track: &SurfaceCurveTrack) -> Self {
+        Self {
+            keys: track
+                .keys()
+                .iter()
+                .map(|key| SurfaceCurveKeyFile {
+                    time: key.time,
+                    visible: key.visible,
+                    opacity: key.opacity,
+                    color: key.color,
+                    width: key.width,
+                })
+                .collect(),
+        }
+    }
+
+    pub fn to_track(&self) -> Result<SurfaceCurveTrack, String> {
+        let mut track = SurfaceCurveTrack::default();
+        for (index, key) in self.keys.iter().enumerate() {
+            for other in &self.keys[index + 1..] {
+                if (key.time - other.time).abs() < 1e-4 {
+                    return Err(format!(
+                        "bad surface curve key: key times {} and {} are less than 0.0001 s apart",
+                        key.time, other.time
+                    ));
+                }
+            }
+        }
+        for key in &self.keys {
+            track
+                .set_key(
+                    key.time,
+                    crate::curve::SurfaceCurveStyle {
+                        visible: key.visible,
+                        opacity: key.opacity,
+                        color: key.color,
+                        width: key.width,
+                    },
+                )
+                .map_err(|e| format!("bad surface curve key: {e}"))?;
+        }
+        track
+            .validate()
+            .map_err(|e| format!("bad surface curve animation: {e}"))?;
+        Ok(track)
+    }
 }
 
 /// Borrowed `DocFile` view with overridden paint metadata. Saves serialize this
@@ -148,6 +256,10 @@ struct DocWithPaint<'a> {
     part_visibility: &'a Option<PartVisibilityFile>,
     #[serde(skip_serializing_if = "Option::is_none")]
     markers: &'a Option<MarkersFile>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    surface_curves: &'a Vec<SurfaceCurveFile>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    surface_curve_animation: &'a Option<SurfaceCurveAnimationFile>,
 }
 
 /// One bone in a saved rig.
@@ -823,7 +935,64 @@ impl DocFile {
             camera: None,
             part_visibility: None,
             markers: None,
+            surface_curves: Vec::new(),
+            surface_curve_animation: None,
         }
+    }
+
+    /// Attach surface curves to the file record. No curves stores nothing.
+    pub fn with_surface_curves(mut self, curves: &SurfaceCurves) -> Self {
+        self.surface_curves = curves
+            .curves()
+            .iter()
+            .map(|curve| SurfaceCurveFile {
+                id: curve.id,
+                face: curve.face.raw(),
+                points: curve.points,
+                closed: curve.closed,
+                color: curve.color,
+                width: curve.width,
+            })
+            .collect();
+        self
+    }
+
+    /// Attach the animated surface-curve style track. An empty track stores
+    /// nothing.
+    pub fn with_surface_curve_animation(mut self, track: &SurfaceCurveTrack) -> Self {
+        if !track.is_empty() {
+            self.surface_curve_animation = Some(SurfaceCurveAnimationFile::from_track(track));
+        }
+        self
+    }
+
+    /// Validate and rebuild the surface-curve style track.
+    pub fn to_surface_curve_track(&self) -> Result<SurfaceCurveTrack, String> {
+        match &self.surface_curve_animation {
+            Some(file) => file.to_track(),
+            None => Ok(SurfaceCurveTrack::default()),
+        }
+    }
+
+    /// Validate and rebuild the storage layer for surface curves.
+    pub fn to_surface_curves(&self, mesh: &Mesh) -> Result<SurfaceCurves, String> {
+        let mut curves = SurfaceCurves::new();
+        for (index, file) in self.surface_curves.iter().enumerate() {
+            curves
+                .add_saved(
+                    mesh,
+                    crate::curve::SurfaceCurve {
+                        id: file.id,
+                        face: FaceId::new(file.face),
+                        points: file.points,
+                        closed: file.closed,
+                        color: file.color,
+                        width: file.width,
+                    },
+                )
+                .map_err(|error| format!("bad surface curve {}: {error}", index + 1))?;
+        }
+        Ok(curves)
     }
 
     /// Attach named timeline markers to the file record. An empty track stores
@@ -1072,6 +1241,15 @@ impl DocFile {
             hair.to_hair()
                 .map_err(|e| format!("cannot save hair: {e}"))?;
         }
+        if !self.surface_curves.is_empty() {
+            let (mesh, _, _) = self.to_parts()?;
+            self.to_surface_curves(&mesh)
+                .map_err(|e| format!("cannot save surface curves: {e}"))?;
+        }
+        if self.surface_curve_animation.is_some() {
+            self.to_surface_curve_track()
+                .map_err(|e| format!("cannot save surface curve animation: {e}"))?;
+        }
         if let Some(hair_animation) = &self.hair_animation {
             hair_animation
                 .to_track()
@@ -1137,6 +1315,8 @@ impl DocFile {
             camera: &self.camera,
             part_visibility: &self.part_visibility,
             markers: &self.markers,
+            surface_curves: &self.surface_curves,
+            surface_curve_animation: &self.surface_curve_animation,
         }
     }
 
@@ -1296,8 +1476,15 @@ impl DocFile {
 
     /// Read a file and also return its tessellation preview, sculpt mask and paint.
     pub fn load_with_paint(path: &Path) -> Result<PaintedParts, String> {
-        let (mesh, selection, hair, tessellation, mask, paint, _, _, _, _, _, _) =
-            Self::load_with_paint_and_rig(path)?;
+        let RiggedParts {
+            mesh,
+            selection,
+            hair,
+            tessellation,
+            mask,
+            paint,
+            ..
+        } = Self::load_with_paint_and_rig(path)?;
         Ok((mesh, selection, hair, tessellation, mask, paint))
     }
 
@@ -1523,8 +1710,10 @@ impl DocFile {
             Some(file) => file.to_track()?,
             None => MarkerTrack::default(),
         };
+        let surface_curves = doc.to_surface_curves(&mesh)?;
+        let surface_curve_animation = doc.to_surface_curve_track()?;
         Ok((
-            (
+            RiggedParts {
                 mesh,
                 selection,
                 hair,
@@ -1537,7 +1726,9 @@ impl DocFile {
                 camera,
                 part_visibility,
                 hair_animation,
-            ),
+                surface_curves,
+                surface_curve_animation,
+            },
             markers,
         ))
     }
@@ -1590,6 +1781,8 @@ impl DocFile {
         if let Some(markers) = &doc.markers {
             markers.to_track()?;
         }
+        doc.to_surface_curves(&mesh)?;
+        doc.to_surface_curve_track()?;
         Ok((mesh, selection, hair, tessellation, mask, paint, doc.rig))
     }
 }
@@ -1625,21 +1818,38 @@ fn load_part_visibility(doc: &DocFile, mesh: &Mesh) -> Result<PartVisibility, St
 }
 
 /// A saved file with its rig, pose, keyframed paths, camera track, keyed part
-/// visibility, keyed hair transforms and the painted parts.
-pub type RiggedParts = (
-    Mesh,
-    Selection,
-    Hair,
-    Tessellation,
-    Vec<f32>,
-    Paint,
-    Rig,
-    Pose,
-    Animation,
-    CameraTrack,
-    PartVisibility,
-    HairTrack,
-);
+/// visibility, keyed hair transforms, surface curves and the painted parts.
+#[derive(Debug)]
+pub struct RiggedParts {
+    /// Editable mesh.
+    pub mesh: Mesh,
+    /// Saved selection.
+    pub selection: Selection,
+    /// Hair guides and settings.
+    pub hair: Hair,
+    /// Live Catmull-Clark preview setting.
+    pub tessellation: Tessellation,
+    /// Per-vertex sculpt mask.
+    pub mask: Vec<f32>,
+    /// Paint UV layout and layers.
+    pub paint: Paint,
+    /// Skeleton and skin weights.
+    pub rig: Rig,
+    /// Local bone pose.
+    pub pose: Pose,
+    /// Keyframed bone paths.
+    pub animation: Animation,
+    /// Keyed orbit camera.
+    pub camera: CameraTrack,
+    /// Keyed visibility of connected mesh parts.
+    pub part_visibility: PartVisibility,
+    /// Keyed transforms of the hair layer.
+    pub hair_animation: HairTrack,
+    /// Curves stored on faces in face-local coordinates.
+    pub surface_curves: SurfaceCurves,
+    /// Animated document-wide style for surface curves.
+    pub surface_curve_animation: SurfaceCurveTrack,
+}
 
 /// Header stored in `meta.json` of a painted `.simp` container.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1842,17 +2052,15 @@ mod tests {
             .with_camera(&camera);
         let text = file.to_json().expect("camera json");
         assert!(text.contains("\"camera\""), "{text}");
-        let (_, _, _, _, _, _, _, _, _, loaded, _, _) =
-            DocFile::load_with_paint_and_rig_bytes(text.as_bytes(), "camera.simp")
-                .expect("load camera");
-        assert_eq!(loaded, camera);
+        let loaded = DocFile::load_with_paint_and_rig_bytes(text.as_bytes(), "camera.simp")
+            .expect("load camera");
+        assert_eq!(loaded.camera, camera);
 
         let paint = Paint::unwrap(&mesh, 64).expect("unwrap");
         let bytes = file.to_bytes(&paint).expect("painted camera bytes");
-        let (_, _, _, _, _, _, _, _, _, loaded, _, _) =
-            DocFile::load_with_paint_and_rig_bytes(&bytes, "camera.simp")
-                .expect("load painted camera");
-        assert_eq!(loaded, camera);
+        let loaded = DocFile::load_with_paint_and_rig_bytes(&bytes, "camera.simp")
+            .expect("load painted camera");
+        assert_eq!(loaded.camera, camera);
 
         let mut bad = file.clone();
         bad.camera.as_mut().expect("camera").keys[0].distance = 0.1;
@@ -1865,6 +2073,158 @@ mod tests {
         let error = DocFile::load_with_paint_and_rig_bytes(bad_text.as_bytes(), "bad.simp")
             .expect_err("bad camera must not load");
         assert!(error.contains("bad camera key"), "{error}");
+    }
+
+    #[test]
+    fn surface_curves_round_trip_and_bad_curves_are_refused() {
+        let mesh = cube();
+        let mut curves = SurfaceCurves::new();
+        let first = curves
+            .add(
+                &mesh,
+                FaceId::new(4),
+                [[-0.25, 0.0], [-0.1, 0.25], [0.1, -0.25], [0.25, 0.0]],
+                false,
+            )
+            .expect("add curve");
+        let second = curves
+            .add(
+                &mesh,
+                FaceId::new(5),
+                [[-0.25, 0.0], [-0.1, 0.25], [0.1, -0.25], [0.25, 0.0]],
+                false,
+            )
+            .expect("add second curve");
+        curves
+            .set_style(&mesh, second, Some([12, 34, 56]), Some(10.0))
+            .expect("style second curve");
+        curves.remove(first).expect("remove first");
+        assert_eq!(curves.get(second).expect("second curve").id, 2);
+        let file = DocFile::from_parts(&mesh, &Selection::default(), &Hair::default())
+            .with_surface_curves(&curves);
+        let text = file.to_json().expect("curve json");
+        assert!(text.contains("\"surface_curves\""), "{text}");
+        let (parts, _) =
+            DocFile::load_with_paint_and_rig_bytes_and_markers(text.as_bytes(), "curves.simp")
+                .expect("load curves");
+        assert_eq!(
+            parts.surface_curves, curves,
+            "curves keep ids, face and local points"
+        );
+        assert_eq!(
+            parts.surface_curves.curves()[0].id,
+            2,
+            "saved ids survive a removed id"
+        );
+
+        let paint = Paint::unwrap(&mesh, 64).expect("unwrap");
+        let bytes = file.to_bytes(&paint).expect("painted curve bytes");
+        let (parts, _) = DocFile::load_with_paint_and_rig_bytes_and_markers(&bytes, "curves.simp")
+            .expect("load painted curves");
+        assert_eq!(parts.surface_curves, curves);
+
+        let mut bad = file.clone();
+        bad.surface_curves[0].points = [[0.0, 0.0], [2.0, 0.0], [2.0, 1.0], [0.0, 0.0]];
+        let error = bad.to_json().expect_err("outside curve must not save");
+        assert!(error.contains("cannot save surface curves"), "{error}");
+
+        let mut bad_width = file.clone();
+        bad_width.surface_curves[0].width = 2000.0;
+        let error = bad_width
+            .to_json()
+            .expect_err("bad curve width must not save");
+        assert!(error.contains("cannot save surface curves"), "{error}");
+        assert!(error.contains("width"), "{error}");
+
+        let mut value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        value["surface_curves"][0]["face"] = serde_json::json!(99);
+        let error =
+            DocFile::load_with_paint_and_rig_bytes(value.to_string().as_bytes(), "bad.simp")
+                .expect_err("missing face must not load");
+        assert!(error.contains("bad surface curve"), "{error}");
+
+        let mut value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        value["surface_curves"][0]["width"] = serde_json::json!(2000.0);
+        let error =
+            DocFile::load_with_paint_and_rig_bytes(value.to_string().as_bytes(), "bad.simp")
+                .expect_err("bad curve width must not load");
+        assert!(error.contains("bad surface curve 1"), "{error}");
+        assert!(error.contains("width"), "{error}");
+
+        // Older files without per-curve colour and width use the 4 px red default.
+        let mut value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let curve = value["surface_curves"][0].as_object_mut().unwrap();
+        curve.remove("color");
+        curve.remove("width");
+        let (parts, _) = DocFile::load_with_paint_and_rig_bytes_and_markers(
+            value.to_string().as_bytes(),
+            "old-curves.simp",
+        )
+        .expect("load old curve");
+        let old = parts.surface_curves.curves()[0].clone();
+        assert_eq!(old.color, crate::curve::DEFAULT_SURFACE_CURVE_COLOR);
+        assert_eq!(old.width, 4.0);
+
+        let mut track = SurfaceCurveTrack::default();
+        track
+            .set_key(
+                0.0,
+                crate::curve::SurfaceCurveStyle {
+                    visible: false,
+                    opacity: 0.0,
+                    color: [16, 32, 48],
+                    width: 0.0,
+                },
+            )
+            .expect("style key");
+        track
+            .set_key(1.25, crate::curve::SurfaceCurveStyle::default())
+            .expect("style key");
+        let animated = file.clone().with_surface_curve_animation(&track);
+        let animated_text = animated.to_json().expect("animated curve json");
+        assert!(
+            animated_text.contains("\"surface_curve_animation\""),
+            "{animated_text}"
+        );
+        let (parts, _) = DocFile::load_with_paint_and_rig_bytes_and_markers(
+            animated_text.as_bytes(),
+            "curves.simp",
+        )
+        .expect("load curve style");
+        assert_eq!(parts.surface_curve_animation, track);
+        let animated_bytes = animated
+            .to_bytes(&paint)
+            .expect("painted curve style bytes");
+        let (parts, _) =
+            DocFile::load_with_paint_and_rig_bytes_and_markers(&animated_bytes, "curves.simp")
+                .expect("load painted curve style");
+        assert_eq!(parts.surface_curve_animation, track);
+
+        let mut bad_style = animated.clone();
+        bad_style
+            .surface_curve_animation
+            .as_mut()
+            .expect("style track")
+            .keys[0]
+            .opacity = 2.0;
+        let error = bad_style.to_json().expect_err("bad opacity must not save");
+        assert!(
+            error.contains("cannot save surface curve animation"),
+            "{error}"
+        );
+        let mut value: serde_json::Value = serde_json::from_str(&animated_text).unwrap();
+        value["surface_curve_animation"]["keys"][0]["width"] = serde_json::json!(2000.0);
+        let error =
+            DocFile::load_with_paint_and_rig_bytes(value.to_string().as_bytes(), "bad.simp")
+                .expect_err("bad width must not load");
+        assert!(error.contains("bad surface curve key"), "{error}");
+
+        let mut value: serde_json::Value = serde_json::from_str(&animated_text).unwrap();
+        value["surface_curve_animation"]["keys"][1]["time"] = serde_json::json!(0.00005);
+        let error =
+            DocFile::load_with_paint_and_rig_bytes(value.to_string().as_bytes(), "bad.simp")
+                .expect_err("near-duplicate key times must not load");
+        assert!(error.contains("less than 0.0001 s apart"), "{error}");
     }
 
     #[test]
@@ -2039,19 +2399,19 @@ mod tests {
         let mesh = cube();
         let plain = DocFile::from_parts(&mesh, &Selection::default(), &Hair::default());
         let bytes = plain.to_bytes(&Paint::default()).expect("plain bytes");
-        let (loaded, _, _, _, _, paint, _, _, _, _, _, _) =
+        let loaded =
             DocFile::load_with_paint_and_rig_bytes(&bytes, "inline.simp").expect("load plain");
-        assert_eq!(loaded.face_count(), mesh.face_count());
-        assert!(!paint.is_active());
+        assert_eq!(loaded.mesh.face_count(), mesh.face_count());
+        assert!(!loaded.paint.is_active());
 
         let paint = Paint::unwrap(&mesh, 64).expect("unwrap");
         let bytes = plain.to_bytes(&paint).expect("painted bytes");
         assert!(bytes.starts_with(b"PK\x03\x04"));
-        let (loaded, _, _, _, _, loaded_paint, _, _, _, _, _, _) =
+        let loaded =
             DocFile::load_with_paint_and_rig_bytes(&bytes, "painted.simp").expect("load painted");
-        assert_eq!(loaded.face_count(), mesh.face_count());
-        assert!(loaded_paint.is_active());
-        assert_eq!(loaded_paint.resolution(), 64);
+        assert_eq!(loaded.mesh.face_count(), mesh.face_count());
+        assert!(loaded.paint.is_active());
+        assert_eq!(loaded.paint.resolution(), 64);
 
         let error = DocFile::load_with_paint_and_rig_bytes(b"not a simp", "bad.simp")
             .expect_err("bad bytes must fail");
@@ -2290,10 +2650,9 @@ mod tests {
             .with_part_visibility(&track);
         let text = file.to_json().expect("visibility json");
         assert!(text.contains("\"part_visibility\""), "{text}");
-        let (_, _, _, _, _, _, _, _, _, _, loaded, _) =
-            DocFile::load_with_paint_and_rig_bytes(text.as_bytes(), "visibility.simp")
-                .expect("load visibility");
-        assert_eq!(loaded, track);
+        let loaded = DocFile::load_with_paint_and_rig_bytes(text.as_bytes(), "visibility.simp")
+            .expect("load visibility");
+        assert_eq!(loaded.part_visibility, track);
 
         let mut bad = file.clone();
         bad.part_visibility.as_mut().expect("visibility").parts[0].part = 99;
@@ -2345,10 +2704,10 @@ mod tests {
         let text = file.to_json().expect("scaled json");
         assert!(text.contains("1.5"), "{text}");
         let bytes = file.to_bytes(&Paint::default()).expect("scaled bytes");
-        let (_, _, _, _, _, _, _, loaded_pose, loaded_animation, _, _, _) =
+        let loaded =
             DocFile::load_with_paint_and_rig_bytes(&bytes, "scaled.simp").expect("load scaled");
-        assert_eq!(loaded_pose, pose);
-        assert_eq!(loaded_animation, animation);
+        assert_eq!(loaded.pose, pose);
+        assert_eq!(loaded.animation, animation);
 
         let mut value: serde_json::Value = serde_json::from_str(&text).unwrap();
         for bone in value["pose"]["bones"].as_array_mut().expect("pose bones") {
@@ -2365,8 +2724,8 @@ mod tests {
         let legacy =
             DocFile::load_with_paint_and_rig_bytes(value.to_string().as_bytes(), "legacy.simp")
                 .expect("load legacy scales");
-        assert_eq!(legacy.7.bone(0).expect("pose bone").scale, Vec3::ONE);
-        assert_eq!(legacy.8.keys(0)[0].scale, Vec3::ONE);
+        assert_eq!(legacy.pose.bone(0).expect("pose bone").scale, Vec3::ONE);
+        assert_eq!(legacy.animation.keys(0)[0].scale, Vec3::ONE);
     }
 
     #[test]
@@ -2407,8 +2766,12 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let plain_path = dir.join("rig.simp");
         file.save(&plain_path).expect("save rig json");
-        let (loaded, _, _, _, _, _, loaded_rig, loaded_pose, _, _, _, _) =
-            DocFile::load_with_paint_and_rig(&plain_path).expect("load rig json");
+        let RiggedParts {
+            mesh: loaded,
+            rig: loaded_rig,
+            pose: loaded_pose,
+            ..
+        } = DocFile::load_with_paint_and_rig(&plain_path).expect("load rig json");
         assert_eq!(loaded, mesh);
         assert_eq!(loaded_rig, rig);
         assert_eq!(loaded_pose, pose);
@@ -2428,8 +2791,12 @@ mod tests {
         painted
             .save_with_paint(&painted_path, &paint)
             .expect("save painted rig");
-        let (_, _, _, _, _, loaded_paint, loaded_rig, loaded_pose, _, _, _, _) =
-            DocFile::load_with_paint_and_rig(&painted_path).expect("load painted rig");
+        let RiggedParts {
+            paint: loaded_paint,
+            rig: loaded_rig,
+            pose: loaded_pose,
+            ..
+        } = DocFile::load_with_paint_and_rig(&painted_path).expect("load painted rig");
         assert_eq!(loaded_paint, paint);
         assert_eq!(loaded_rig, rig);
         assert_eq!(loaded_pose, pose);

@@ -15,14 +15,33 @@ pub enum GeneratorPattern {
     Solid,
     Stripes,
     Spots,
+    Checker,
+    Scales,
+    Waves,
+    Chevrons,
 }
 
 impl GeneratorPattern {
+    /// Every pattern, in documentation order.
+    pub const ALL: [Self; 7] = [
+        Self::Solid,
+        Self::Stripes,
+        Self::Spots,
+        Self::Checker,
+        Self::Scales,
+        Self::Waves,
+        Self::Chevrons,
+    ];
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Solid => "solid",
             Self::Stripes => "stripes",
             Self::Spots => "spots",
+            Self::Checker => "checker",
+            Self::Scales => "scales",
+            Self::Waves => "waves",
+            Self::Chevrons => "chevrons",
         }
     }
 
@@ -31,6 +50,10 @@ impl GeneratorPattern {
             Self::Solid => "Solid",
             Self::Stripes => "Stripes",
             Self::Spots => "Spots",
+            Self::Checker => "Checker",
+            Self::Scales => "Scales",
+            Self::Waves => "Waves",
+            Self::Chevrons => "Chevrons",
         }
     }
 
@@ -39,6 +62,10 @@ impl GeneratorPattern {
             "solid" => Some(Self::Solid),
             "stripes" | "bands" => Some(Self::Stripes),
             "spots" => Some(Self::Spots),
+            "checker" | "checks" | "checkers" => Some(Self::Checker),
+            "scales" | "shingles" => Some(Self::Scales),
+            "waves" | "wave" => Some(Self::Waves),
+            "chevrons" | "chevron" => Some(Self::Chevrons),
             _ => None,
         }
     }
@@ -52,7 +79,7 @@ pub struct GeneratorColorSpec {
     pub default_rgb: [u8; 3],
 }
 
-/// Which geometric rule places the secondary and accent colours.
+/// Which face colours the base recipe paints before a pattern is added.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PaintStyle {
     /// Primary foliage, secondary stem or trunk, accent top tips or fruit.
@@ -183,6 +210,63 @@ const SPOTS_STRIPES_SOLID: &[GeneratorPattern] = &[
 ];
 const STRIPES_SPOTS_SOLID: &[GeneratorPattern] = &[
     GeneratorPattern::Stripes,
+    GeneratorPattern::Spots,
+    GeneratorPattern::Solid,
+];
+const SOLID_STRIPES_CHECKER: &[GeneratorPattern] = &[
+    GeneratorPattern::Solid,
+    GeneratorPattern::Stripes,
+    GeneratorPattern::Checker,
+];
+const SOLID_STRIPES_SCALES: &[GeneratorPattern] = &[
+    GeneratorPattern::Solid,
+    GeneratorPattern::Stripes,
+    GeneratorPattern::Scales,
+];
+const SOLID_STRIPES_CHEVRONS_CHECKER: &[GeneratorPattern] = &[
+    GeneratorPattern::Solid,
+    GeneratorPattern::Stripes,
+    GeneratorPattern::Chevrons,
+    GeneratorPattern::Checker,
+];
+const SOLID_STRIPES_CHECKER_SPOTS: &[GeneratorPattern] = &[
+    GeneratorPattern::Solid,
+    GeneratorPattern::Stripes,
+    GeneratorPattern::Checker,
+    GeneratorPattern::Spots,
+];
+const STRIPES_SPOTS_SCALES_SOLID: &[GeneratorPattern] = &[
+    GeneratorPattern::Stripes,
+    GeneratorPattern::Spots,
+    GeneratorPattern::Scales,
+    GeneratorPattern::Solid,
+];
+const STRIPES_SCALES_WAVES_SPOTS_SOLID: &[GeneratorPattern] = &[
+    GeneratorPattern::Stripes,
+    GeneratorPattern::Scales,
+    GeneratorPattern::Waves,
+    GeneratorPattern::Spots,
+    GeneratorPattern::Solid,
+];
+const STRIPES_SPOTS_WAVES_SCALES_SOLID: &[GeneratorPattern] = &[
+    GeneratorPattern::Stripes,
+    GeneratorPattern::Spots,
+    GeneratorPattern::Waves,
+    GeneratorPattern::Scales,
+    GeneratorPattern::Solid,
+];
+const STRIPES_CHEVRONS_WAVES_CHECKER_SPOTS_SOLID: &[GeneratorPattern] = &[
+    GeneratorPattern::Stripes,
+    GeneratorPattern::Chevrons,
+    GeneratorPattern::Waves,
+    GeneratorPattern::Checker,
+    GeneratorPattern::Spots,
+    GeneratorPattern::Solid,
+];
+const STRIPES_WAVES_CHECKER_SPOTS_SOLID: &[GeneratorPattern] = &[
+    GeneratorPattern::Stripes,
+    GeneratorPattern::Waves,
+    GeneratorPattern::Checker,
     GeneratorPattern::Spots,
     GeneratorPattern::Solid,
 ];
@@ -401,12 +485,28 @@ pub fn paint_spec(kind: &str) -> GeneratorPaintSpec {
         "pine" => (PINE_COLORS, SOLID_SPOTS_STRIPES, PaintStyle::Foliage),
         "mushroom" => (MUSHROOM_COLORS, SPOTS_STRIPES_SOLID, PaintStyle::Cap),
         "coral" => (CORAL_COLORS, SOLID_SPOTS_STRIPES, PaintStyle::Foliage),
-        "shell" | "spiral_shell" => (SHELL_COLORS, STRIPES_SPOTS_SOLID, PaintStyle::Banded),
-        "fish" => (FISH_COLORS, STRIPES_SPOTS_SOLID, PaintStyle::Creature),
+        "shell" | "spiral_shell" => (
+            SHELL_COLORS,
+            STRIPES_SPOTS_WAVES_SCALES_SOLID,
+            PaintStyle::Banded,
+        ),
+        "fish" => (
+            FISH_COLORS,
+            STRIPES_SCALES_WAVES_SPOTS_SOLID,
+            PaintStyle::Creature,
+        ),
         "octopus" => (OCTOPUS_COLORS, SPOTS_STRIPES_SOLID, PaintStyle::Creature),
         "squid" => (SQUID_COLORS, SPOTS_STRIPES_SOLID, PaintStyle::Creature),
-        "biped" | "biped_man" => (BIPED_COLORS, SOLID_STRIPES, PaintStyle::Biped),
-        "biped_woman" => (BIPED_WOMAN_COLORS, SOLID_STRIPES, PaintStyle::Biped),
+        "biped" | "biped_man" => (
+            BIPED_COLORS,
+            SOLID_STRIPES_CHEVRONS_CHECKER,
+            PaintStyle::Biped,
+        ),
+        "biped_woman" => (
+            BIPED_WOMAN_COLORS,
+            SOLID_STRIPES_CHEVRONS_CHECKER,
+            PaintStyle::Biped,
+        ),
         "biped_sasquatch" => (SASQUATCH_COLORS, SOLID_STRIPES_SPOTS, PaintStyle::Biped),
         "biped_alien" => (ALIEN_COLORS, SPOTS_STRIPES_SOLID, PaintStyle::Creature),
         "quadruped" => (QUADRUPED_COLORS, SPOTS_STRIPES_SOLID, PaintStyle::Creature),
@@ -416,14 +516,18 @@ pub fn paint_spec(kind: &str) -> GeneratorPaintSpec {
         "fox" => (FOX_COLORS, SOLID_STRIPES_SPOTS, PaintStyle::Creature),
         "koala" => (KOALA_COLORS, SOLID_SPOTS_STRIPES, PaintStyle::Creature),
         "capybara" => (CAPYBARA_COLORS, SOLID_STRIPES_SPOTS, PaintStyle::Creature),
-        "snake" => (SNAKE_COLORS, STRIPES_SPOTS_SOLID, PaintStyle::Creature),
+        "snake" => (
+            SNAKE_COLORS,
+            STRIPES_SPOTS_SCALES_SOLID,
+            PaintStyle::Creature,
+        ),
         "spider" => (SPIDER_COLORS, SPOTS_STRIPES_SOLID, PaintStyle::Creature),
         "insect" => (INSECT_COLORS, SPOTS_SOLID_STRIPES, PaintStyle::Creature),
         "bird" => (BIRD_COLORS, SOLID_STRIPES_SPOTS, PaintStyle::Creature),
         "platform" | "stepped_platform" | "ramp_platform" | "round_platform"
         | "floating_platform" | "bridge_platform" => (
             PLATFORM_COLORS,
-            SOLID_STRIPES_SPOTS,
+            SOLID_STRIPES_CHECKER_SPOTS,
             PaintStyle::HardSurface,
         ),
         "rock" | "boulder" => (ROCK_COLORS, SOLID_SPOTS_STRIPES, PaintStyle::Banded),
@@ -433,9 +537,11 @@ pub fn paint_spec(kind: &str) -> GeneratorPaintSpec {
         "hammer" | "wrench" | "screwdriver" | "saw" | "axe" | "shovel" | "pickaxe" => {
             (TOOL_COLORS, SOLID_STRIPES, PaintStyle::Banded)
         }
-        "house" | "cabin" | "shed" | "tower" | "shop" | "barn" => {
-            (BUILDING_COLORS, SOLID_STRIPES, PaintStyle::HardSurface)
-        }
+        "house" | "cabin" | "shed" | "tower" | "shop" | "barn" => (
+            BUILDING_COLORS,
+            SOLID_STRIPES_SCALES,
+            PaintStyle::HardSurface,
+        ),
         "computer" | "printer" => (
             OFFICE_ELECTRONIC_COLORS,
             SOLID_STRIPES,
@@ -444,18 +550,24 @@ pub fn paint_spec(kind: &str) -> GeneratorPaintSpec {
         "desk" | "office_chair" | "filing_cabinet" | "bookshelf" | "desk_lamp" => {
             (OFFICE_WOOD_COLORS, SOLID_STRIPES, PaintStyle::HardSurface)
         }
-        "carpet" => (CARPET_COLORS, STRIPES_SPOTS_SOLID, PaintStyle::HardSurface),
+        "carpet" => (
+            CARPET_COLORS,
+            STRIPES_CHEVRONS_WAVES_CHECKER_SPOTS_SOLID,
+            PaintStyle::HardSurface,
+        ),
         "door" | "window" | "stairs" | "fireplace" | "kitchen_counter" | "bed" | "sofa"
         | "wall_lamp" => (INTERIOR_COLORS, SOLID_STRIPES, PaintStyle::HardSurface),
         "book" => (BOOK_COLORS, SOLID_STRIPES, PaintStyle::HardSurface),
         "umbrella" => (
             UMBRELLA_COLORS,
-            STRIPES_SPOTS_SOLID,
+            STRIPES_WAVES_CHECKER_SPOTS_SOLID,
             PaintStyle::HardSurface,
         ),
-        "mug" | "plate" | "lamp" | "clock" | "bucket" | "backpack" => {
-            (EVERYDAY_COLORS, SOLID_STRIPES, PaintStyle::HardSurface)
-        }
+        "mug" | "plate" | "lamp" | "clock" | "bucket" | "backpack" => (
+            EVERYDAY_COLORS,
+            SOLID_STRIPES_CHECKER,
+            PaintStyle::HardSurface,
+        ),
         _ => (FALLBACK_COLORS, SOLID, PaintStyle::HardSurface),
     };
     GeneratorPaintSpec {
@@ -514,6 +626,20 @@ mod tests {
         }
         assert_eq!(paint_spec("tree"), paint_spec("bushy_tree"));
         assert!(GeneratorPattern::from_name("bands") == Some(GeneratorPattern::Stripes));
+        assert!(GeneratorPattern::from_name("checks") == Some(GeneratorPattern::Checker));
+        assert!(GeneratorPattern::from_name("shingles") == Some(GeneratorPattern::Scales));
+        assert!(GeneratorPattern::from_name("Wave") == Some(GeneratorPattern::Waves));
+        assert!(GeneratorPattern::from_name("chevron") == Some(GeneratorPattern::Chevrons));
         assert_eq!(GeneratorPattern::from_name("nope"), None);
+        for (index, pattern) in GeneratorPattern::ALL.iter().enumerate() {
+            assert_eq!(GeneratorPattern::from_name(pattern.name()), Some(*pattern));
+            assert!(!pattern.label().is_empty());
+            assert_eq!(
+                GeneratorPattern::ALL
+                    .iter()
+                    .position(|other| other.name() == pattern.name()),
+                Some(index)
+            );
+        }
     }
 }

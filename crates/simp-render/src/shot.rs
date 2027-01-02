@@ -4,7 +4,7 @@ use std::future::Future;
 use std::sync::Arc;
 use std::task::{Context, Poll, Wake, Waker};
 
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Vec2, Vec3};
 use simp_core::{Paint, TriMesh};
 
 use crate::{OrbitCamera, Viewport};
@@ -71,6 +71,18 @@ impl ShotView {
             ..default
         }
     }
+}
+
+/// Surface curve polylines in world space, with the line style to draw them.
+pub struct CurveOverlay<'a> {
+    /// One world-space polyline per surface curve.
+    pub lines: &'a [Vec<Vec3>],
+    /// sRGB line colour.
+    pub color: [u8; 3],
+    /// Line opacity from 0 (hidden) to 1 (opaque).
+    pub opacity: f32,
+    /// Line width in pixels.
+    pub width: f32,
 }
 
 /// The geometry, colour and camera for one headless shot.
@@ -148,6 +160,165 @@ impl HeadlessRenderer {
     }
 }
 
+/// Draw surface curve polylines over rendered RGBA8 pixels. Samples behind a
+/// visible triangle are hidden, so curves on the far side of the mesh do not
+/// show through it. The mesh is the same triangle mesh that was rendered.
+pub fn draw_curve_overlay(
+    pixels: &mut [u8],
+    width: u32,
+    height: u32,
+    camera: &OrbitCamera,
+    mesh: &TriMesh,
+    overlay: &CurveOverlay<'_>,
+) {
+    if width == 0 || height == 0 || pixels.len() != width as usize * height as usize * 4 {
+        return;
+    }
+    let opacity = if overlay.opacity.is_finite() {
+        overlay.opacity.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    if opacity <= 0.0 || !overlay.width.is_finite() || overlay.width <= 0.0 {
+        return;
+    }
+    let aspect = width as f32 / height as f32;
+    let eye = camera.eye();
+    let radius = (overlay.width * 0.5).max(0.5);
+    let paint = LinePaint {
+        color: overlay.color,
+        opacity,
+    };
+    for line in overlay.lines {
+        let screened: Vec<Option<Vec2>> = line
+            .iter()
+            .map(|point| {
+                let ndc = camera.project(*point, aspect)?;
+                if !ndc.x.is_finite() || !ndc.y.is_finite() {
+                    return None;
+                }
+                let x = (ndc.x * 0.5 + 0.5) * width as f32;
+                let y = (0.5 - ndc.y * 0.5) * height as f32;
+                Some(Vec2::new(x, y))
+            })
+            .collect();
+        let visible: Vec<bool> = line
+            .iter()
+            .map(|point| {
+                let ray = *point - eye;
+                let distance = ray.length();
+                distance > 1e-5 && !occluded(eye, ray / distance, distance, mesh)
+            })
+            .collect();
+        for index in 0..line.len().saturating_sub(1) {
+            if !visible[index] || !visible[index + 1] {
+                continue;
+            }
+            let (Some(a), Some(b)) = (screened[index], screened[index + 1]) else {
+                continue;
+            };
+            draw_line_segment(pixels, width, height, a, b, paint, radius);
+        }
+    }
+}
+
+/// `true` when a triangle hides a point at `distance` along the unit ray.
+fn occluded(eye: Vec3, direction: Vec3, distance: f32, mesh: &TriMesh) -> bool {
+    // A curve point sits on its own face, so ignore hits within this margin
+    // of the point itself (the face under the curve is not an occluder).
+    const SURFACE_MARGIN: f32 = 0.002;
+    let limit = distance - SURFACE_MARGIN;
+    for triangle in mesh.indices.as_chunks::<3>().0 {
+        let a = Vec3::from_array(mesh.positions[triangle[0] as usize]);
+        let b = Vec3::from_array(mesh.positions[triangle[1] as usize]);
+        let c = Vec3::from_array(mesh.positions[triangle[2] as usize]);
+        if let Some(t) = ray_triangle(eye, direction, a, b, c)
+            && t > 1e-5
+            && t < limit
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Ray-triangle hit distance, or `None` when the ray misses.
+fn ray_triangle(origin: Vec3, direction: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Option<f32> {
+    let e1 = b - a;
+    let e2 = c - a;
+    let p = direction.cross(e2);
+    let det = e1.dot(p);
+    if det.abs() < 1e-9 {
+        return None;
+    }
+    let inv = 1.0 / det;
+    let s = origin - a;
+    let u = s.dot(p) * inv;
+    if !(0.0..=1.0).contains(&u) {
+        return None;
+    }
+    let q = s.cross(e1);
+    let v = direction.dot(q) * inv;
+    if v < 0.0 || u + v > 1.0 {
+        return None;
+    }
+    let t = e2.dot(q) * inv;
+    (t > 1e-5).then_some(t)
+}
+
+/// Colour and opacity for one blended curve line.
+#[derive(Clone, Copy)]
+struct LinePaint {
+    color: [u8; 3],
+    opacity: f32,
+}
+
+/// Blend an anti-aliased round line segment into RGBA8 pixels.
+fn draw_line_segment(
+    pixels: &mut [u8],
+    width: u32,
+    height: u32,
+    a: Vec2,
+    b: Vec2,
+    paint: LinePaint,
+    radius: f32,
+) {
+    let min_x = (a.x.min(b.x) - radius - 0.5).floor().max(0.0) as i32;
+    let max_x = (a.x.max(b.x) + radius + 0.5).ceil().min(width as f32 - 1.0) as i32;
+    let min_y = (a.y.min(b.y) - radius - 0.5).floor().max(0.0) as i32;
+    let max_y = (a.y.max(b.y) + radius + 0.5)
+        .ceil()
+        .min(height as f32 - 1.0) as i32;
+    if min_x > max_x || min_y > max_y {
+        return;
+    }
+    let ab = b - a;
+    let length_sq = ab.length_squared();
+    for y in min_y..=max_y {
+        for x in min_x..=max_x {
+            let point = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+            let t = if length_sq < 1e-9 {
+                0.0
+            } else {
+                ((point - a).dot(ab) / length_sq).clamp(0.0, 1.0)
+            };
+            let delta = point - (a + ab * t);
+            let coverage = (radius + 0.5 - delta.length()).clamp(0.0, 1.0) * paint.opacity;
+            if coverage <= 0.0 {
+                continue;
+            }
+            let index = (y as usize * width as usize + x as usize) * 4;
+            for channel in 0..3 {
+                let under = pixels[index + channel] as f32;
+                pixels[index + channel] = (under * (1.0 - coverage)
+                    + paint.color[channel] as f32 * coverage)
+                    .round() as u8;
+            }
+            pixels[index + 3] = 255;
+        }
+    }
+}
+
 struct ThreadWaker(std::thread::Thread);
 
 impl Wake for ThreadWaker {
@@ -181,4 +352,132 @@ fn request_device() -> Result<(wgpu::Device, wgpu::Queue), String> {
         ..Default::default()
     }))
     .map_err(|error| format!("cannot create GPU device for shot: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn front_camera() -> OrbitCamera {
+        OrbitCamera {
+            target: Vec3::ZERO,
+            distance: 3.0,
+            yaw: 0.0,
+            pitch: 0.0,
+            ..OrbitCamera::default()
+        }
+    }
+
+    fn background(width: u32, height: u32) -> Vec<u8> {
+        let mut pixels = vec![0; width as usize * height as usize * 4];
+        for pixel in pixels.as_chunks_mut::<4>().0 {
+            *pixel = [80, 80, 80, 255];
+        }
+        pixels
+    }
+
+    fn painted(pixels: &[u8]) -> bool {
+        pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|pixel| pixel[0] > 150 && pixel[2] < 160)
+    }
+
+    #[test]
+    fn a_curve_line_draws_when_nothing_covers_it() {
+        let (width, height) = (96, 64);
+        let mut pixels = background(width, height);
+        let line = vec![Vec3::new(-0.3, 0.0, 0.0), Vec3::new(0.3, 0.0, 0.0)];
+        let overlay = CurveOverlay {
+            lines: std::slice::from_ref(&line),
+            color: [240, 50, 60],
+            opacity: 1.0,
+            width: 3.0,
+        };
+        draw_curve_overlay(
+            &mut pixels,
+            width,
+            height,
+            &front_camera(),
+            &TriMesh::default(),
+            &overlay,
+        );
+        assert!(painted(&pixels));
+    }
+
+    #[test]
+    fn a_transparent_curve_leaves_pixels_unchanged() {
+        let (width, height) = (96, 64);
+        let mut pixels = background(width, height);
+        let before = pixels.clone();
+        let line = vec![Vec3::new(-0.3, 0.0, 0.0), Vec3::new(0.3, 0.0, 0.0)];
+        let overlay = CurveOverlay {
+            lines: std::slice::from_ref(&line),
+            color: [240, 50, 60],
+            opacity: 0.0,
+            width: 3.0,
+        };
+        draw_curve_overlay(
+            &mut pixels,
+            width,
+            height,
+            &front_camera(),
+            &TriMesh::default(),
+            &overlay,
+        );
+        assert_eq!(pixels, before);
+    }
+
+    #[test]
+    fn a_curve_line_hidden_behind_a_face_is_not_drawn() {
+        let (width, height) = (96, 64);
+        let mut pixels = background(width, height);
+        let line = vec![Vec3::new(-0.3, 0.0, 0.0), Vec3::new(0.3, 0.0, 0.0)];
+        let overlay = CurveOverlay {
+            lines: std::slice::from_ref(&line),
+            color: [240, 50, 60],
+            opacity: 1.0,
+            width: 3.0,
+        };
+        let wall = TriMesh {
+            positions: vec![
+                [-1.0, -1.0, 1.0],
+                [1.0, -1.0, 1.0],
+                [1.0, 1.0, 1.0],
+                [-1.0, 1.0, 1.0],
+            ],
+            normals: vec![[0.0, 0.0, -1.0]; 4],
+            uvs: Vec::new(),
+            indices: vec![0, 1, 2, 0, 2, 3],
+        };
+        draw_curve_overlay(&mut pixels, width, height, &front_camera(), &wall, &overlay);
+        assert!(!painted(&pixels));
+    }
+
+    #[test]
+    fn a_curve_on_a_face_is_not_hidden_by_its_own_surface() {
+        let (width, height) = (96, 64);
+        let mut pixels = background(width, height);
+        let line = vec![Vec3::new(-0.3, 0.0, 0.0), Vec3::new(0.3, 0.0, 0.0)];
+        let overlay = CurveOverlay {
+            lines: std::slice::from_ref(&line),
+            color: [240, 50, 60],
+            opacity: 1.0,
+            width: 3.0,
+        };
+        let wall = TriMesh {
+            positions: vec![
+                [-1.0, -1.0, 0.0],
+                [1.0, -1.0, 0.0],
+                [1.0, 1.0, 0.0],
+                [-1.0, 1.0, 0.0],
+            ],
+            normals: vec![[0.0, 0.0, 1.0]; 4],
+            uvs: Vec::new(),
+            indices: vec![0, 1, 2, 0, 2, 3],
+        };
+        draw_curve_overlay(&mut pixels, width, height, &front_camera(), &wall, &overlay);
+        assert!(painted(&pixels));
+    }
 }
